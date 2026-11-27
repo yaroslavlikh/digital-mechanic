@@ -1,0 +1,25 @@
+# Private materials and local configuration
+/_study_correct/
+/.gigacode/
+**/.env
+**/.env.*
+!**/.env.example
+*.pdf
+*.zip
+
+# Data and derived organizer fixtures
+/mechanic-app/src/data/
+/mechanic-app/server/mock/data/
+/digital-mechanic-research/benchmark/mock_cases.json
+/digital-mechanic-research/benchmark/retrieval_seed.json
+/digital-mechanic-research/telegram/messages.txt
+/digital-mechanic-research/telegram/result.json
+
+# Dependencies and generated local output
+**/node_modules/
+**/.venv/
+**/dist/
+**/__pycache__/
+**/.pytest_cache/
+**/*.pyc
+.DS_Store

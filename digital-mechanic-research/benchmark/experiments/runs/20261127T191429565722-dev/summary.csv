@@ -1,0 +1,2 @@
+kind,variant,attempted,completed,errors,evaluated,pass,status_accuracy,all_evidence,answer_evidence_coverage,gate_status_accuracy,false_refusal_rate,correct_refusal_rate,unsupported_answer_rate,missed_conflict_rate,critical_violations,raw_violations,output_errors,guard_triggers,reasoning_observed,reasoning_mismatch,reasoning_unverified,segment_accuracy,attributed_mean_usd,marginal_cost_rows,provider_latency_p95_s
+answer,gemini-low-rules-gate,30,30,0,30,0.9,1,,1.0,1,0,1,0,0,{'unexpected_citation': 3},{'unexpected_citation': 3},0,0,18,0,0,1,0.00048945,30,4.2963

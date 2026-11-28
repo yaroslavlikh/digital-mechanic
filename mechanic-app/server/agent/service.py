@@ -21,7 +21,7 @@ CHUNKS = KNOWLEDGE["chunks"]
 ML_URL = os.getenv("VITE_ML_URL", "http://127.0.0.1:8001")
 TOIR_URL = os.getenv("VITE_TOIR_URL", "http://127.0.0.1:8002")
 STOP = set("и в во не что он на я с со как а то все она так его но да ты к у же вы за бы по только ее мне было вот от меня еще нет о из ему теперь когда даже ну вдруг ли если уже или ни быть был него до вас нибудь опять уж вам ведь там потом себя ничего ей может они тут где есть надо ней для мы тебя их чем была сам чтоб без будто чего раз тоже себе под будет ж тогда кто этот того потому этого какой какое совсем ним здесь этом один почти мой тем чтобы нее сейчас были куда зачем всех никогда можно при наконец два об другой хоть после над больше тот через эти нас про всего них какая много разве три эту моя впрочем хорошо свою этой перед иногда лучше чуть том нельзя такой им более всегда конечно всю между".split())
-GENERIC = set("можно нужно нужен разрешено разреш следует стоит будет делать сказать хочу ремонт проверк проверить проверит работ двигател норм допуск правил услов порядок расскаж объясн".split())
+GENERIC = set("можно нужно нужен разрешено разреш следует стоит будет делать сказать хочу ремонт проверк проверить проверит работ двигател норм допуск правил услов порядок расскаж объясн низк высок нормальн".split())
 SYNONYMS = {"затяжки": ["момент"], "давления": ["давление"], "давление": ["масла", "масло"], "проверить": ["проверка"], "топливо": ["топливная", "топливоподача"], "стук": ["шум", "стуки"], "дымит": ["дымный", "выхлоп"]}
 
 
@@ -256,10 +256,87 @@ def recommendation(result: dict[str, Any], sources: list[dict[str, Any]]) -> dic
     repairs = pick(r"замен|ремонт|затян|установ|очист")
     warnings = pick(r"запрещ|опасн|останов|не допуск")
     return {
-        "observed": result.get("description") or "Признаки в ответе ML не описаны",
+        "observed": result.get("description") or "Признаки в результате диагностики не описаны",
         "possible_causes": [f"Предполагаемый узел: {result['anomaly_title']}; причина требует подтверждения на машине."],
         "risks": warnings or [{"text": "Риск в найденных фрагментах не определён; эксплуатационное решение требует проверки.", "manual": "", "pdf_page": None}],
         "checks": checks,
         "repairs": repairs,
         "sources": [{"manual": c["manual"], "pdf_page": c["pdfPage"]} for c in sources],
     }
+
+
+def plan_and_execute(message: str, vehicle_id: str, session_id: str, engine_model: str, history: list[dict[str, str]] | None = None) -> dict[str, Any]:
+    """Plan tool calls with an LLM, execute them deterministically, then synthesize grounded output."""
+    dialogue = history or []
+    history_text = json.dumps(dialogue[-8:], ensure_ascii=False)
+    if not os.getenv("OPENROUTER_API_KEY"):
+        raise RuntimeError("Model planner is not configured")
+    if re.fullmatch(r"(?:чего|что|как|а|м|хм|не понял|повтори|ещё раз|еще раз)[?! ]*", message.strip(), re.I):
+        previous = next((item["content"] for item in reversed(dialogue) if item.get("role") == "assistant"), "")
+        answer = f"Повторяю предыдущий ответ: {previous}" if previous else "Что именно уточнить: результат проверки, рекомендации или источник?"
+        return {"answer": answer, "sources": [], "gate": {"status": "sufficient", "reason": "Уточнение диалога, новый поиск не нужен"},
+                "needs_clarification": False, "follow_up": None, "tool_calls": [{"name": "respond", "args": {}}],
+                "plan": ["respond"], "mode": "plan-and-execute"}
+    if re.fullmatch(r"(?:привет|здравствуй|здравствуйте|добрый день|hello|hi)[! ]*", message.strip(), re.I):
+        return {"answer": "Здравствуйте. Выберите машину и проверку или задайте вопрос по руководству.", "sources": [],
+                "gate": {"status": "sufficient", "reason": "Поиск не требуется"}, "needs_clarification": False,
+                "follow_up": None, "tool_calls": [{"name": "respond", "args": {}}], "plan": ["respond"], "mode": "plan-and-execute"}
+    if re.search(r"(?:создай|оформи|отправь).*(?:заявк|дефектов)|(?:заявк|дефектов).*(?:создай|оформи|отправь)", message, re.I):
+        return {"answer": "Заявка создаётся только через черновик и отдельное подтверждение кнопкой. Автоматическая отправка не выполняется.", "sources": [],
+                "gate": {"status": "sufficient", "reason": "Требуется подтверждение"}, "needs_clarification": False,
+                "follow_up": None, "tool_calls": [{"name": "respond", "args": {}}], "plan": ["respond"], "mode": "plan-and-execute"}
+    from typing import Literal
+    from pydantic import BaseModel, Field
+    from langchain_openai import ChatOpenAI
+
+    class Step(BaseModel):
+        action: Literal["diagnose", "manual_search", "respond"]
+        question: str = ""
+
+    class Plan(BaseModel):
+        steps: list[Step] = Field(max_length=3)
+
+    llm = ChatOpenAI(model=os.getenv("AGENT_MODEL", "google/gemini-3.1-flash-lite"),
+                     base_url="https://openrouter.ai/api/v1", api_key=os.environ["OPENROUTER_API_KEY"])
+    planner = llm.with_structured_output(Plan)
+    plan = planner.invoke(f"""Ты планировщик цифрового механика. Составь минимальный план из 1–3 шагов.
+Для вопроса о руководстве, нормативе, процедуре, риске или ремонте обязателен manual_search.
+Для просьбы получить результат текущей проверки обязателен diagnose; при техническом разборе после него добавь manual_search.
+Не планируй создание заявки: оно выполняется отдельно после подтверждения.
+Машина {vehicle_id}, сессия {session_id}, двигатель {engine_model}.
+Учитывай историю диалога и местоимения: {history_text}
+Текущий запрос: {message}""")
+    calls, outputs, sources = [], [], []
+    retrieval = None
+    for step in plan.steps:
+        if step.action == "diagnose":
+            output = diagnose_tool.invoke({"vehicle_id": vehicle_id, "session_id": session_id})
+            calls.append({"name": "diagnose_tool", "args": {"vehicle_id": vehicle_id, "session_id": session_id}})
+        elif step.action == "manual_search":
+            context_message = next((item["content"] for item in reversed(dialogue) if item["content"].strip()), "")
+            if len(message.strip()) < 30 and "Предполагаемое отклонение:" in context_message:
+                context_message = context_message.split("Предполагаемое отклонение:", 1)[1].split(".", 1)[0]
+            search_message = (context_message if len(message.strip()) < 12 else f"{context_message} {message}".strip()) if len(message.strip()) < 30 else message
+            args = {"question": search_message, "engine_model": engine_model}
+            output = manual_search_tool.invoke(args)
+            retrieval = output
+            sources = output["sources"]
+            calls.append({"name": "manual_search_tool", "args": args})
+        else:
+            output = {"answer": "Ответ без инструментов"}
+            calls.append({"name": "respond", "args": {}})
+        outputs.append(output)
+    gate = (retrieval or {}).get("gate")
+    if gate and gate["status"] == "insufficient":
+        answer = (f"Оснований недостаточно. {retrieval['follow_up']}" if retrieval.get("needs_clarification")
+                  else f"Данных недостаточно: {gate['reason']}")
+        sources = []
+    else:
+        synthesis = llm.invoke("Ответь механику кратко и только по результатам инструментов. "
+                               "Не выдумывай нормативы, источники или дефекты. При conflict назови обе позиции. "
+                               f"История: {history_text}\nВопрос: {message}\nРезультаты: {json.dumps(outputs, ensure_ascii=False)}")
+        answer = synthesis.content if isinstance(synthesis.content, str) else json.dumps(synthesis.content, ensure_ascii=False)
+    return {"answer": answer, "sources": sources, "gate": gate or {"status": "sufficient", "reason": "Поиск не требуется"},
+            "needs_clarification": bool((retrieval or {}).get("needs_clarification")),
+            "follow_up": (retrieval or {}).get("follow_up"), "tool_calls": calls,
+            "plan": [step.action for step in plan.steps], "mode": "plan-and-execute"}

@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from .service import ROOT, create_ticket_tool, diagnose_tool, manual_search_tool, recommendation
+from .service import ROOT, create_ticket_tool, diagnose_tool, manual_search_tool, plan_and_execute, recommendation
 
 VEHICLES = {v["vehicle_id"]: v for v in json.loads((ROOT / "src/data/vehicles.json").read_text())["vehicles"]}
 
@@ -71,3 +71,21 @@ def ticket(request: TicketRequest):
         return create_ticket_tool.invoke({"payload": request.model_dump()})
     except Exception as exc:
         raise HTTPException(502, f"TOIR service: {type(exc).__name__}") from None
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1)
+    vehicle_id: str
+    session_id: str
+    engine_model: str
+    history: list[dict[str, str]] = []
+
+
+@app.post("/chat")
+def chat(request: ChatRequest):
+    try:
+        return plan_and_execute(**request.model_dump())
+    except RuntimeError:
+        raise HTTPException(503, "Model planner is not configured") from None
+    except Exception as exc:
+        raise HTTPException(502, f"Plan and execute: {type(exc).__name__}") from None

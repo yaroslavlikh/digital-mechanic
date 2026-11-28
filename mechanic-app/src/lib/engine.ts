@@ -79,11 +79,11 @@ export function queryMatchesEvidence(query:string,fragment:string){
  return covered/subjects.length>=.75
 }
 
-const agentBase=()=>import.meta.env.VITE_AGENT_URL||'http://127.0.0.1:8003'
-async function agentPost<T>(path:string,body:Record<string,unknown>):Promise<T>{const r=await fetch(`${agentBase()}${path}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw new Error(`Agent API: ${r.status}`);return await r.json() as T}
-export const mlTool={name:'Python LangChain → ML tool',diagnose:(vehicle_id:string,session_id:string)=>agentPost<Session>('/diagnose',{vehicle_id,session_id})}
-export const ragTool={name:'Python LangChain → гибридный RAG + граф + CRAG',search:(question:string,engine_model:string,clarification='')=>agentPost<{answer:string;sources:EvidenceChunk[];gate:{status:string;reason:string};needs_clarification:boolean;follow_up:string|null;crag_retried:boolean}>('/ask',{question,engine_model,clarification})}
-export const toirTool={name:'Python LangChain → ТОиР tool',create:(payload:Record<string,unknown>)=>agentPost<{ticket_id:string;status:string}>('/tickets',{...payload,confirmed:true})}
+const agentBase=()=>import.meta.env.VITE_AGENT_URL||''
+async function agentPost<T>(path:string,body:Record<string,unknown>):Promise<T>{const base=agentBase();const url=base?`${base}${path}`:`/agent${path}`;const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw new Error(`Agent API: ${r.status}`);return await r.json() as T}
+export const mlTool={name:'Результат диагностики',diagnose:(vehicle_id:string,session_id:string)=>agentPost<Session>('/diagnose',{vehicle_id,session_id})}
+export const ragTool={name:'Поиск по руководствам',search:(question:string,engine_model:string,clarification='')=>agentPost<{answer:string;sources:EvidenceChunk[];gate:{status:string;reason:string};needs_clarification:boolean;follow_up:string|null;crag_retried:boolean}>('/ask',{question,engine_model,clarification}),agentAsk:(message:string,vehicle_id:string,session_id:string,engine_model:string,history:{role:string;content:string}[])=>agentPost<{answer:string;sources:EvidenceChunk[];gate:{status:string;reason:string};needs_clarification:boolean;follow_up:string|null;tool_calls:{name:string;args:Record<string,unknown>}[];mode:string}>('/chat',{message,vehicle_id,session_id,engine_model,history})}
+export const toirTool={name:'Создание заявки',create:(payload:Record<string,unknown>)=>agentPost<{ticket_id:string;status:string}>('/tickets',{...payload,confirmed:true})}
 
 export function planTool(input:string){const q=input.toLowerCase();const scores={diagnose:(q.match(/диагност|проверк|результат/g)||[]).length,ticket:(q.match(/заявк|дефектов/g)||[]).length,rag:(q.match(/почему|как|какой|можно|что|провер|опасн|ремонт|момент|давлен/g)||[]).length};return Object.entries(scores).sort((a,b)=>b[1]-a[1])[0][0]}
 export function latestSession(vehicle:Vehicle){return vehicle.sessions[vehicle.sessions.length-1]}

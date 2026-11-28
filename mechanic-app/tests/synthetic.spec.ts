@@ -1,16 +1,20 @@
 import { test, expect } from '@playwright/test'
 
 async function clean(page:import('@playwright/test').Page){await page.goto('/');await page.evaluate(()=>localStorage.clear());await page.reload()}
-async function diagnose(page:import('@playwright/test').Page){await page.getByRole('button',{name:'Получить результат диагностики'}).click();await expect(page.getByRole('button',{name:'Получить результат диагностики'})).toBeEnabled()}
+async function diagnose(page:import('@playwright/test').Page){await page.getByRole('button',{name:'Получить результат диагностики'}).click();await expect(page.locator('.messages .message').last()).toBeVisible({timeout:20000})}
+async function openSources(page:import('@playwright/test').Page){const sources=page.locator('.message-sources').last();await sources.locator('summary').click();await sources.locator('button').first().click()}
 
 test('С1: отклонение из Mock ML и доказательная панель',async({page})=>{
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message))
  await clean(page)
  await diagnose(page)
  await expect(page.locator('.messages').getByText('Предполагаемое отклонение: Низкое давление масла',{exact:false})).toBeVisible()
- await expect(page.locator('.messages').getByText('anomaly_score',{exact:false})).toBeVisible()
+ await page.getByText('Рекомендации и основания').click()
+ await expect(page.getByRole('region',{name:'Технические рекомендации'})).toBeVisible()
+ await expect(page.locator('.messages')).toContainText('не подтверждённый дефект')
+ await openSources(page)
  await expect(page.locator('.source-document')).toBeVisible()
- await expect(page.locator('.trace')).toContainText('ML tool')
+ await expect(page.locator('.messages')).not.toContainText(/anomaly_score|confidence/)
  expect(errors).toEqual([])
 })
 
@@ -18,6 +22,7 @@ test('С2: вопрос по руководству показывает PDF-с�
  await clean(page)
  await page.getByPlaceholder('Спросите: какой момент затяжки крышек коренных подшипников?').fill('Какой момент затяжки крышек коренных подшипников?')
  await page.getByRole('button',{name:'Отправить',exact:true}).click()
+ await openSources(page)
  await expect(page.locator('.source-document')).toBeVisible()
  await expect(page.locator('.source-tabs button')).not.toHaveCount(0)
  await expect(page.locator('.source-tabs')).toContainText('PDF')
@@ -71,11 +76,11 @@ test('Полный путь: полная процедура → подтвер�
 test('С4: главный механик видит парк и открывает приоритетное ТС',async({page})=>{
  await clean(page)
  await page.getByRole('button',{name:'Главный механик'}).click()
- await expect(page.getByRole('heading',{name:'Состояние автопарка'})).toBeVisible()
- await expect(page.locator('.fleet-total')).toContainText('50')
+ await expect(page.getByRole('heading',{name:'Состояние парка'})).toBeVisible()
+ await expect(page.locator('.fleet-page')).toContainText('50 ТС')
  await page.locator('.fleet-row').first().click()
- await expect(page.locator('.history-card')).toBeVisible()
- await expect(page.locator('.history-card')).toContainText('Динамика проверок')
+ await expect(page.getByRole('heading',{name:'Динамика проверок'})).toBeVisible()
+ await expect(page.getByRole('button',{name:'Открыть диалог механика'})).toBeVisible()
 })
 
 test('Вне базы: нет выдуманного ответа и источника',async({page})=>{
@@ -83,7 +88,7 @@ test('Вне базы: нет выдуманного ответа и источ�
  await page.getByPlaceholder('Спросите: какой момент затяжки крышек коренных подшипников?').fill('Какой цвет кабины разрешён при ремонте?')
  await page.getByRole('button',{name:'Отправить',exact:true}).click()
  await expect(page.locator('.messages')).toContainText('Оснований недостаточно')
- await expect(page.locator('.clarification-banner')).toContainText('CRAG')
+ await expect(page.locator('.clarification-banner')).toContainText('уточнение')
  await expect(page.locator('.source-document')).toHaveCount(0)
 })
 
@@ -126,17 +131,22 @@ test('Ошибка ТОиР не выдаётся за созданную зая
 })
 
 
-test('Главный механик: карантин фильтрует ТС и открывает месячную динамику',async({page})=>{
+test('Главный механик: ручной карантин, поиск и история ТС',async({page})=>{
  await clean(page)
  await page.getByRole('button',{name:'Главный механик'}).click()
- const quarantine=page.locator('.fleet-stats .failed')
- const expected=Number(await quarantine.locator('strong').textContent())
- await quarantine.click()
- await expect(page.locator('.fleet-row')).toHaveCount(expected)
- expect(expected).toBeGreaterThan(0)
  await page.locator('.fleet-row').first().click()
- await expect(page.locator('.history-card')).toContainText('последний месяц')
- await expect(page.getByRole('img',{name:'График anomaly score'})).toBeVisible()
+ await page.getByRole('button',{name:'Изменить решение'}).click()
+ await page.getByLabel('Статус').selectOption('quarantine')
+ await page.getByRole('button',{name:'Сохранить отметку'}).click()
+ await expect(page.locator('.fleet-page')).toContainText('Отметку устанавливает человек')
+ await page.getByRole('button',{name:'Все машины'}).click()
+ await page.locator('.fleet-stats .quarantine').click()
+ await expect(page.locator('.fleet-row')).toHaveCount(1)
+ await page.getByPlaceholder('Госномер, модель или двигатель').fill('не-существует')
+ await expect(page.locator('.fleet-empty')).toBeVisible()
+ await page.getByPlaceholder('Госномер, модель или двигатель').fill('')
+ await page.locator('.fleet-row').first().click()
+ await expect(page.getByRole('img',{name:'Динамика показателя отклонения'})).toBeVisible()
 })
 
 
@@ -145,10 +155,29 @@ test('CRAG: уточнение повторяет исходный поиск и
  const input=page.getByPlaceholder('Спросите: какой момент затяжки крышек коренных подшипников?')
  await input.fill('Как проверить неизвестный узел?')
  await page.getByRole('button',{name:'Отправить',exact:true}).click()
- await expect(page.locator('.clarification-banner')).toBeVisible()
+ await expect(page.locator('.clarification-banner')).toBeVisible({timeout:20000})
  await input.fill('Проверка давления масла')
  await page.getByRole('button',{name:'Отправить',exact:true}).click()
- await expect(page.locator('.clarification-banner')).toHaveCount(0)
+ await expect(page.locator('.clarification-banner')).toHaveCount(0,{timeout:20000})
+ await openSources(page)
  await expect(page.locator('.source-document')).toBeVisible()
  await expect(page.locator('.source-tabs')).toContainText('PDF')
+})
+
+
+test('Телефон: источник открывается нижней панелью и закрывается',async({page})=>{
+ await page.setViewportSize({width:375,height:812});await clean(page);await diagnose(page)
+ await page.locator('.diagnosis-summary a').click()
+ await expect(page.locator('.source-column.mobile-open')).toBeVisible()
+ await page.getByRole('button',{name:'Закрыть документ'}).click()
+ await expect(page.locator('.source-column.mobile-open')).toHaveCount(0)
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth)).toBe(false)
+})
+
+test('Передача смене использует выбранную проверку',async({page})=>{
+ await clean(page);await diagnose(page)
+ await page.getByRole('button',{name:'Передать смене'}).click()
+ await expect(page.getByRole('dialog')).toContainText('E549YT198')
+ await expect(page.getByRole('dialog')).toContainText('S-0011')
+ await expect(page.locator('.handover-text')).toHaveValue(/не отмечен/)
 })

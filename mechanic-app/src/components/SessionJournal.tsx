@@ -18,7 +18,7 @@ export function FeedbackForm({ previous, disabled, onSave }: { previous?: Feedba
 
   return (
     <details className="session-panel">
-      <summary><ClipboardCheck size={18}/><span>Итог фактической проверки</span>{previous && <small>{outcomes[previous.outcome]}</small>}<ChevronRight size={15}/></summary>
+      <summary><span className="session-icon"><ClipboardCheck size={19}/></span><span className="session-label"><strong>Отметить итог проверки</strong><small>{previous ? outcomes[previous.outcome] : 'Подтвердилось ли отклонение?'}</small></span><ChevronRight className="session-chevron" size={19}/></summary>
       <form className="feedback-form" onSubmit={submit}>
         <p>Подтвердился ли результат после проверки на машине?</p>
         <fieldset>
@@ -65,13 +65,13 @@ function EntryDetails({ event }: { event: JournalEntry }) {
   switch (event.kind) {
     case 'diagnosis':
       return <>
-        <strong>Ответ Mock ML · запись {event.id}</strong>
+        <strong>Результат диагностики · запись {event.id}</strong>
         <p>{event.message}</p>
         <details className="journal-evidence"><summary>Исходный результат</summary><pre>{JSON.stringify(event.result, null, 2)}</pre></details>
         <Evidence sources={event.sources}/>
       </>
     case 'diagnosisError':
-      return <><strong>Ошибка запроса к Mock ML</strong><p>{event.message}</p></>
+      return <><strong>Ошибка получения результата диагностики</strong><p>{event.message}</p></>
     case 'question':
       return <><strong>{event.question}</strong><p>{event.answer}</p><Evidence sources={event.sources}/></>
     case 'ticketRequest':
@@ -100,7 +100,7 @@ export function SessionJournal({ events, initiallyOpen }: { events: JournalEntry
   if (!events.length) return null
   return (
     <details className="session-panel" id="session-journal" open={initiallyOpen || undefined}>
-      <summary><History size={18}/><span>Журнал сессии</span><small>{events.length}</small><ChevronRight size={15}/></summary>
+      <summary><span className="session-icon"><History size={19}/></span><span className="session-label"><strong>Журнал проверки</strong><small>Результаты, вопросы и заявки · {events.length}</small></span><ChevronRight className="session-chevron" size={19}/></summary>
       <ol className="session-timeline">
         {events.map(event => (
           <li key={event.id} id={`journal-entry-${event.id}`}>

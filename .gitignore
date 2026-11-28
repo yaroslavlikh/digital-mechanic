@@ -8,8 +8,6 @@
 *.zip
 
 # Data and derived organizer fixtures
-/mechanic-app/src/data/
-/mechanic-app/server/mock/data/
 /digital-mechanic-research/benchmark/mock_cases.json
 /digital-mechanic-research/benchmark/retrieval_seed.json
 /digital-mechanic-research/telegram/messages.txt

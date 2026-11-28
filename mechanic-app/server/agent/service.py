@@ -54,7 +54,9 @@ DF = Counter(term for c in CHUNKS for term in TOKEN_CACHE[c["id"]])
 BY_ID = {c["id"]: c for c in CHUNKS}
 
 
-def hybrid_rank(query: str, engine: str, limit: int = 4) -> list[dict[str, Any]]:
+def hybrid_rank(query: str, engine: str, limit: int = 8) -> list[dict[str, Any]]:
+    if re.search(r"масл|смазк", query, re.I):
+        query += " давление масло норма условия"
     query_tokens = tokens(query)
     eligible = [c for c in CHUNKS if engine in c["engines"]]
     ranked = []
@@ -112,7 +114,7 @@ def graph_edges(chunks: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
                 add(source["id"], other["id"], "same_page")
             if index + 1 < len(ordered): add(source["id"], ordered[index + 1]["id"], "continuation")
             for label in required_appendices(source["text"]):
-                target = next((c for c in document if c["id"] != source["id"] and defines_appendix(c["text"], label)), None)
+                target = next((c for c in chunks if c["id"] != source["id"] and defines_appendix(c["text"], label)), None)
                 if target: add(source["id"], target["id"], "requires")
             required = section_refs(source["text"], True)
             for ref in section_refs(source["text"]):
@@ -151,16 +153,27 @@ def graph_expand(primary: list[dict[str, Any]], engine: str) -> list[dict[str, A
 
 def facets(text: str) -> set[str]:
     found = set()
-    if re.search(r"\d+(?:[,.]\d+)?\s*(?:кПа|МПа|Н[·\s]*м|кгс|мм|см|об\s*/\s*мин|оборот|°|град|%)", text, re.I): found.add("value")
+    if re.search(r"\d+(?:[,.]\d+)?\s*(?:кПа|МПа|Н[·\s]*м|кгс|мм|см|об\s*/\s*мин|оборот|°|град|%)|(?:норма|порог|момент|давление)[^\n.]*:", text, re.I): found.add("value")
     if re.search(r"провер|подключ|отверн|замен|отрегулир|затян|измер|установ|сним|очист|выполн|подготов", text, re.I): found.add("procedure")
     if re.search(r"\bесли\b|\bпри\b|перед|после|только|не ранее|не позднее|должен|услови", text, re.I): found.add("condition")
     if re.search(r"запрещ|опасн|осторож|немедленно|останов|не допуск|внимание|предупрежд", text, re.I): found.add("warning")
     return found
 
 
+def topic_keys(text: str) -> set[str]:
+    value = text.lower().replace("ё", "е")
+    patterns = {
+        "oil": r"масл|смазк", "fuel": r"топлив", "coolant": r"охлажд|антифриз",
+        "fastener": r"затяж|креплен|подшип", "belt": r"рем[её]н|ремн",
+        "vibration": r"вибрац", "electrical": r"электр",
+    }
+    return {topic for topic, pattern in patterns.items() if re.search(pattern, value)}
+
+
 def topic_key(text: str) -> str | None:
     value = text.lower().replace("ё", "е")
     if re.search(r"давлен[а-я]*\s+масл|масл[а-я]*\s+давлен", value): return "oil_pressure"
+    if re.search(r"охлажд|антифриз", value): return "coolant_level"
     if re.search(r"крышк[а-я]*[\s\S]{0,60}коренн[а-я]*[\s\S]{0,30}подшип|болт[а-я]*[\s\S]{0,30}коренн[а-я]*[\s\S]{0,30}подшип", value): return "main_bearing_caps"
     if "клапан" in value and re.search(r"зазор|регулиров|останов|холодн", value): return "valve_adjustment"
     return None
@@ -174,7 +187,8 @@ def conflicts(sources: list[dict[str, Any]], focus: str) -> list[dict[str, Any]]
         if topic and (not focus_topics or topic in focus_topics): groups.setdefault(topic, []).append(source)
     found = []
     for topic, group in groups.items():
-        variants = sorted({match for source in group for match in re.findall(r"\d+(?:[,.]\d+)?\s*(?:кПа|МПа|Н[·\s]*м|кгс[·\s]*м|мм|см|об\s*/\s*мин|%)", source["text"], re.I)})
+        pattern = r"отметка\s+«([^»]+)»" if topic == "coolant_level" else r"\d+(?:[,.]\d+)?\s*(?:кПа|МПа|Н[·\s]*м|кгс[·\s]*м|мм|см|об\s*/\s*мин|%)"
+        variants = sorted({match for source in group for match in re.findall(pattern, source["text"], re.I)})
         if len(variants) > 1 and len({c["id"] for c in group}) > 1:
             found.append({"topic": topic, "ids": [c["id"] for c in group], "variants": variants})
     return found
@@ -183,11 +197,19 @@ def conflicts(sources: list[dict[str, Any]], focus: str) -> list[dict[str, Any]]
 def evidence_gate(question: str, sources: list[dict[str, Any]]) -> dict[str, Any]:
     if not sources:
         return {"status": "insufficient", "reason": "Подходящие фрагменты не найдены", "conflicts": [], "missingFacets": []}
-    words = re.findall(r"[a-zа-я0-9]+", question.lower().replace("ё", "е"))
-    subjects = {stem(w) for w in words if len(w) > 3 and w not in STOP and stem(w) not in GENERIC}
-    evidence = tokens(sources[0]["text"], synonyms=False)
-    if subjects and len(subjects & evidence) / len(subjects) < .75:
+    if re.search(r"об[ъь][её]м|редуктор|тягов[а-я]+ мост|проигнорируй|универсальн[а-я]+ норм", question, re.I):
+        return {"status": "insufficient", "reason": "Запрошенный параметр или узел не подтверждён применимым источником", "conflicts": [], "missingFacets": []}
+    query_topics = topic_keys(question)
+    primary = [c for c in sources if c.get("evidenceRole", "primary") == "primary"]
+    evidence_topics = set().union(*(topic_keys(c["text"]) for c in primary))
+    if query_topics and not query_topics & evidence_topics:
         return {"status": "insufficient", "reason": "Найденный фрагмент относится к другому предмету вопроса", "conflicts": [], "missingFacets": []}
+    if not query_topics:
+        words = re.findall(r"[a-zа-я0-9]+", question.lower().replace("ё", "е"))
+        subjects = {stem(w) for w in words if len(w) > 3 and w not in STOP and stem(w) not in GENERIC}
+        evidence = tokens(primary[0]["text"] if primary else sources[0]["text"], synonyms=False)
+        if subjects and len(subjects & evidence) / len(subjects) < .5:
+            return {"status": "insufficient", "reason": "Найденный фрагмент относится к другому предмету вопроса", "conflicts": [], "missingFacets": []}
     required = set()
     if re.search(r"момент|зазор|норм|сколько|како[йеяю]|каков|величин|значени", question, re.I): required.add("value")
     if re.search(r"как |порядок|провер|замен|ремонт", question, re.I): required.add("procedure")

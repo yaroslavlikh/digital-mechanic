@@ -9,6 +9,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from .diagnostic_explanation import explain
 from .service import ROOT, create_ticket_tool, diagnose_tool, manual_search_tool, plan_and_execute, tokens, evidence_gate, recommendation
 
 VEHICLES = {v["vehicle_id"]: v for v in json.loads((ROOT / "src/data/vehicles.json").read_text())["vehicles"]}
@@ -56,7 +57,9 @@ def diagnose(request: DiagnoseRequest):
             if evidence["gate"]["status"] == "sufficient":
                 result["sources"] = evidence["sources"]
                 result["evidence_gate"] = evidence["gate"]
-                result["recommendation"] = recommendation(result, evidence["sources"])
+                summary = explain(result, result["sources"])
+                if summary:
+                    result["recommendation"] = summary
             else:
                 # Retry with the component name; a matching page is a candidate,
                 # not confirmation of a defect or a source for automatic repairs.
@@ -68,6 +71,10 @@ def diagnose(request: DiagnoseRequest):
                 result["sources"] = relevant[:1]
                 normalised = [source | {"text": re.sub(r"-\s+", "", source["text"])} for source in result["sources"]]
                 result["evidence_gate"] = evidence_gate(f"{component} проверка", normalised)
+                if result["evidence_gate"]["status"] == "sufficient":
+                    summary = explain(result, result["sources"])
+                    if summary:
+                        result["recommendation"] = summary
 
         return result
     except Exception as exc:

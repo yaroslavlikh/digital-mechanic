@@ -3,7 +3,7 @@ import knowledgeData from '../data/knowledge.json'
 import { buildGraph, expandEvidence, type EvidenceChunk } from './graph'
 
 export type RecommendationItem={text:string;manual:string;pdf_page:number|null}
-export type Recommendation={observed:string;possible_causes:string[];risks:RecommendationItem[];checks:RecommendationItem[];repairs:RecommendationItem[];sources:{manual:string;pdf_page:number}[]}
+export type Recommendation={observed:string;possible_causes:string[];causes?:RecommendationItem[];risks:RecommendationItem[];checks:RecommendationItem[];repairs:RecommendationItem[];sources:{manual:string;pdf_page:number}[]}
 export type Session = { session_id: string; checked_at: string; status: 'normal'|'anomaly'|'check_failed'; anomaly_type: string|null; anomaly_title: string|null; anomaly_score: number|null; confidence: number|null; signal_quality: 'good'|'warning'|'bad'; description: string; model_version: string; sources?:EvidenceChunk[]; evidence_gate?:{status:string;reason:string}; recommendation?:Recommendation }
 export type Vehicle = { vehicle_id: string; garage_no: string; make: string; model: string|null; vehicle_type: string; engine_model: string; fuel: string; sessions: Session[] }
 export type Chunk = { id: string; documentId: string; manual: string; engines: string[]; year: number; pdfPage: number; text: string }

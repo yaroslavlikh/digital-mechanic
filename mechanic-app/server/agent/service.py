@@ -239,8 +239,9 @@ def build_model_agent():
         return None
     from langchain.agents import create_agent
     from langchain_openai import ChatOpenAI
-    model = ChatOpenAI(model=os.getenv("AGENT_MODEL", "google/gemini-3.1-flash-lite"),
-                       base_url="https://openrouter.ai/api/v1", api_key=os.environ["OPENROUTER_API_KEY"])
+    model = ChatOpenAI(model=os.getenv("AGENT_MODEL", "anthropic/claude-haiku-5.5"),
+                       base_url="https://openrouter.ai/api/v1", api_key=os.environ["OPENROUTER_API_KEY"],
+                       reasoning={"effort": "medium"})
     return create_agent(model, TOOLS, system_prompt=(
         "Ты цифровой механик. Используй только инструменты. Не выдумывай нормативы. "
         "При insufficient сначала задай уточняющий вопрос; после ответа повтори manual_search_tool с clarification_text. "
@@ -296,8 +297,9 @@ def plan_and_execute(message: str, vehicle_id: str, session_id: str, engine_mode
     class Plan(BaseModel):
         steps: list[Step] = Field(max_length=3)
 
-    llm = ChatOpenAI(model=os.getenv("AGENT_MODEL", "google/gemini-3.1-flash-lite"),
-                     base_url="https://openrouter.ai/api/v1", api_key=os.environ["OPENROUTER_API_KEY"])
+    llm = ChatOpenAI(model=os.getenv("AGENT_MODEL", "anthropic/claude-haiku-5.5"),
+                     base_url="https://openrouter.ai/api/v1", api_key=os.environ["OPENROUTER_API_KEY"],
+                       reasoning={"effort": "medium"})
     planner = llm.with_structured_output(Plan)
     plan = planner.invoke(f"""Ты планировщик цифрового механика. Составь минимальный план из 1–3 шагов.
 Для вопроса о руководстве, нормативе, процедуре, риске или ремонте обязателен manual_search.

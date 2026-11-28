@@ -2,13 +2,14 @@ from __future__ import annotations
 
 from typing import Any, Literal
 import json
+import re
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from .service import ROOT, create_ticket_tool, diagnose_tool, manual_search_tool, plan_and_execute, recommendation
+from .service import ROOT, create_ticket_tool, diagnose_tool, manual_search_tool, plan_and_execute, tokens, evidence_gate, recommendation
 
 VEHICLES = {v["vehicle_id"]: v for v in json.loads((ROOT / "src/data/vehicles.json").read_text())["vehicles"]}
 
@@ -52,10 +53,22 @@ def diagnose(request: DiagnoseRequest):
         incompatible = "бензин" in vehicle["fuel"].lower() and result.get("anomaly_type") == "F08"
         if result.get("status") == "anomaly" and result.get("signal_quality") != "bad" and not incompatible and (result.get("confidence") or 0) >= .5:
             evidence = manual_search_tool.invoke({"question": f"{result['anomaly_title']} {result['description']} проверка ремонт риск эксплуатация", "engine_model": vehicle["engine_model"]})
-            result["sources"] = evidence["sources"]
-            result["evidence_gate"] = evidence["gate"]
             if evidence["gate"]["status"] == "sufficient":
+                result["sources"] = evidence["sources"]
+                result["evidence_gate"] = evidence["gate"]
                 result["recommendation"] = recommendation(result, evidence["sources"])
+            else:
+                # Retry with the component name; a matching page is a candidate,
+                # not confirmation of a defect or a source for automatic repairs.
+                component = result['anomaly_title'].split(',', 1)[0].strip()
+                retry = manual_search_tool.invoke({"question": f"{component} проверка", "engine_model": vehicle["engine_model"]})
+                anchors = tokens(component, synonyms=False)
+                relevant = [source for source in retry["sources"]
+                            if anchors & tokens(re.sub(r"-\s+", "", source["text"]), synonyms=False)]
+                result["sources"] = relevant[:1]
+                normalised = [source | {"text": re.sub(r"-\s+", "", source["text"])} for source in result["sources"]]
+                result["evidence_gate"] = evidence_gate(f"{component} проверка", normalised)
+
         return result
     except Exception as exc:
         raise HTTPException(502, f"Agent service: {type(exc).__name__}") from None

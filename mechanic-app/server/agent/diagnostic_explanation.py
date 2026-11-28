@@ -44,7 +44,7 @@ def explain(result: dict, sources: list[dict]) -> dict | None:
         return None
     from langchain_openai import ChatOpenAI
     model = ChatOpenAI(model=os.getenv('AGENT_MODEL', 'anthropic/claude-haiku-5.5'),
-                       base_url='https://openrouter.ai/api/v1', api_key=os.environ['OPENROUTER_API_KEY'],
+                       base_url=os.getenv('LLM_BASE_URL', 'https://openrouter.ai/api/v1'), api_key=os.environ['OPENROUTER_API_KEY'],
                        reasoning={'effort': os.getenv('ANSWER_REASONING', 'low')})
     pages = '\n\n'.join(f"ИСТОЧНИК {i}: {s['manual']}, PDF {s['pdfPage']}\n{s['text']}" for i, s in enumerate(sources))
     try:

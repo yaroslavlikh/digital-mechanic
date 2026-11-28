@@ -174,7 +174,7 @@ def topic_key(text: str) -> str | None:
     value = text.lower().replace("ё", "е")
     if re.search(r"давлен[а-я]*\s+масл|масл[а-я]*\s+давлен", value): return "oil_pressure"
     if re.search(r"охлажд|антифриз", value): return "coolant_level"
-    if re.search(r"крышк[а-я]*[\s\S]{0,60}коренн[а-я]*[\s\S]{0,30}подшип|болт[а-я]*[\s\S]{0,30}коренн[а-я]*[\s\S]{0,30}подшип", value): return "main_bearing_caps"
+    if re.search(r"крыш(?:к|ек)[а-я]*[\s\S]{0,60}коренн[а-я]*[\s\S]{0,30}подшип|болт[а-я]*[\s\S]{0,30}коренн[а-я]*[\s\S]{0,30}подшип", value): return "main_bearing_caps"
     if "клапан" in value and re.search(r"зазор|регулиров|останов|холодн", value): return "valve_adjustment"
     return None
 
@@ -192,6 +192,33 @@ def conflicts(sources: list[dict[str, Any]], focus: str) -> list[dict[str, Any]]
         if len(variants) > 1 and len({c["id"] for c in group}) > 1:
             found.append({"topic": topic, "ids": [c["id"] for c in group], "variants": variants})
     return found
+
+
+def conflict_answer(question: str, sources: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+    """Show source text, not an automatically selected technical value."""
+    focus = topic_key(question)
+    if not focus:
+        return ("Найдены расхождения в руководствах. Уточните узел и требуемый норматив, чтобы сопоставить источники.", [])
+    selected = []
+    excerpts = []
+    for source in sources:
+        if topic_key(source.get("text", "")) != focus or not source.get("manual") or not source.get("pdfPage"):
+            continue
+        text = re.sub(r"\s+", " ", source["text"]).strip()
+        if not re.search(r"\d.*(?:Н\s*[·*]?\s*м|кгс|мм|кПа|МПа)", text, re.I):
+            continue
+        excerpt = text[:1200]
+        if len(text) > 1200:
+            excerpt += "…"
+        entry = f"{source['manual']}, PDF {source['pdfPage']}: «{excerpt}»"
+        if entry not in excerpts:
+            excerpts.append(entry)
+            selected.append(source)
+        if len(selected) == 4:
+            break
+    if len(selected) < 2:
+        return ("В найденных материалах обнаружено возможное расхождение, но его не удалось надёжно сопоставить. Уточните норматив по руководству для этого двигателя.", selected)
+    return ("В руководствах найдены разные сведения. Сверьте условия применения перед выбором норматива:\n\n" + "\n\n".join(excerpts), selected)
 
 
 def evidence_gate(question: str, sources: list[dict[str, Any]]) -> dict[str, Any]:
@@ -295,7 +322,7 @@ def build_model_agent():
     from langchain.agents import create_agent
     from langchain_openai import ChatOpenAI
     model = ChatOpenAI(model=os.getenv("AGENT_MODEL", "anthropic/claude-haiku-5.5"),
-                       base_url="https://openrouter.ai/api/v1", api_key=os.environ["OPENROUTER_API_KEY"],
+                       base_url=os.getenv("LLM_BASE_URL", "https://openrouter.ai/api/v1"), api_key=os.environ["OPENROUTER_API_KEY"],
                        reasoning={"effort": "medium"})
     return create_agent(model, TOOLS, system_prompt=(
         "Ты цифровой механик. Используй только инструменты. Не выдумывай нормативы. "
@@ -370,10 +397,10 @@ def plan_and_execute(message: str, vehicle_id: str, session_id: str, engine_mode
         steps: list[Step] = Field(max_length=3)
 
     planner_llm = ChatOpenAI(model=os.getenv("AGENT_MODEL", "anthropic/claude-haiku-5.5"),
-                             base_url="https://openrouter.ai/api/v1", api_key=os.environ["OPENROUTER_API_KEY"],
+                             base_url=os.getenv("LLM_BASE_URL", "https://openrouter.ai/api/v1"), api_key=os.environ["OPENROUTER_API_KEY"],
                              reasoning={"effort": os.getenv("PLAN_REASONING", "medium")})
     answer_llm = ChatOpenAI(model=os.getenv("AGENT_MODEL", "anthropic/claude-haiku-5.5"),
-                            base_url="https://openrouter.ai/api/v1", api_key=os.environ["OPENROUTER_API_KEY"],
+                            base_url=os.getenv("LLM_BASE_URL", "https://openrouter.ai/api/v1"), api_key=os.environ["OPENROUTER_API_KEY"],
                             reasoning={"effort": os.getenv("ANSWER_REASONING", "low")})
     planner = planner_llm.with_structured_output(Plan)
     plan = planner.invoke(f"""Ты планировщик цифрового механика. Составь минимальный план из 1–3 шагов.
@@ -410,7 +437,9 @@ def plan_and_execute(message: str, vehicle_id: str, session_id: str, engine_mode
             calls.append({"name": "respond", "args": {}})
         outputs.append(output)
     gate = (retrieval or {}).get("gate")
-    if gate and gate["status"] == "insufficient":
+    if gate and gate["status"] == "conflict":
+        answer, sources = conflict_answer(message, sources)
+    elif gate and gate["status"] == "insufficient":
         answer = (f"Оснований недостаточно. {retrieval['follow_up']}" if retrieval.get("needs_clarification")
                   else f"Данных недостаточно: {gate['reason']}")
         sources = []

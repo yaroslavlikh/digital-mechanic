@@ -6,6 +6,30 @@ from server.agent.service import (
 )
 
 
+def test_conflict_answer_keeps_relevant_sources_and_pages():
+    from server.agent.service import conflict_answer
+    sources = [
+        {'id': 'a', 'manual': 'Учебное руководство', 'pdfPage': 5, 'text': 'Крышки коренных подшипников затянуть моментом 100 Нм.'},
+        {'id': 'b', 'manual': 'Учебное руководство', 'pdfPage': 8, 'text': 'Болты коренных подшипников затянуть моментом 120 Нм.'},
+        {'id': 'c', 'manual': 'Учебное руководство', 'pdfPage': 9, 'text': 'Клапаны отрегулировать с зазором 0,3 мм.'},
+    ]
+    answer, selected = conflict_answer('Момент затяжки крышек коренных подшипников?', sources)
+    assert 'PDF 5' in answer and 'PDF 8' in answer
+    assert '100 Нм' in answer and '120 Нм' in answer
+    assert 'PDF 9' not in answer and 'main_bearing_caps' not in answer
+    assert [source['id'] for source in selected] == ['a', 'b']
+
+
+def test_diagnostic_model_uses_configured_endpoint(monkeypatch):
+    from server.agent.diagnostic_explanation import explain
+    monkeypatch.setenv('OPENROUTER_API_KEY', 'test-key')
+    monkeypatch.setenv('LLM_BASE_URL', 'https://example.invalid/v1')
+    with patch('langchain_openai.ChatOpenAI') as model:
+        model.return_value.with_structured_output.return_value.invoke.return_value.findings = []
+        explain({'anomaly_title': 'test'}, [{'manual': 'test', 'pdfPage': 1, 'text': 'test'}])
+        assert model.call_args.kwargs['base_url'] == 'https://example.invalid/v1'
+
+
 def test_tools_are_langchain_structured_tools():
     assert diagnose_tool.name == "diagnose_tool"
     assert manual_search_tool.name == "manual_search_tool"

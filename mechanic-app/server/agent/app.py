@@ -54,7 +54,8 @@ def diagnose(request: DiagnoseRequest):
             evidence = manual_search_tool.invoke({"question": f"{result['anomaly_title']} {result['description']} проверка ремонт риск эксплуатация", "engine_model": vehicle["engine_model"]})
             result["sources"] = evidence["sources"]
             result["evidence_gate"] = evidence["gate"]
-            result["recommendation"] = recommendation(result, evidence["sources"])
+            if evidence["gate"]["status"] == "sufficient":
+                result["recommendation"] = recommendation(result, evidence["sources"])
         return result
     except Exception as exc:
         raise HTTPException(502, f"Agent service: {type(exc).__name__}") from None
@@ -78,7 +79,9 @@ class ChatRequest(BaseModel):
     vehicle_id: str
     session_id: str
     engine_model: str
-    history: list[dict[str, str]] = []
+    history: list[dict[str, str]] = Field(default_factory=list)
+    vehicle_history: list[dict[str, Any]] = Field(default_factory=list, max_length=10)
+    vehicle_tickets: list[dict[str, str]] = Field(default_factory=list, max_length=10)
 
 
 @app.post("/chat")

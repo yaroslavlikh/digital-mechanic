@@ -156,3 +156,144 @@ body,.app{background:#fff;color:var(--ink)}
 .case-utilities{display:grid;grid-template-columns:1fr 1fr;align-items:start;gap:10px;margin-top:10px}.case-utilities>.button{width:100%;min-height:52px;border-color:#d8e6e7;border-radius:11px;color:#245c64;font-size:14px}.case-utilities details{min-width:0;border:1px solid #d8e6e7;border-radius:11px;overflow:hidden}.case-utilities .similar-cases>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:50px;padding:12px 14px;list-style:none;font-size:14px;font-weight:600;color:#245c64}.similar-cases[open]>summary svg{transform:rotate(180deg)}.case-utilities details>button{padding:12px 14px;font-size:13px;text-align:left}
 .chart-axis{fill:#6d8588;font-size:8px}.detail-history-title{margin:22px 0 5px;font-size:15px}.detail-record{min-height:72px}.detail-record strong{font-size:14px}.detail-record small{font-size:13px;line-height:1.5}.detail-open,.detail-heading .fleet-link{min-height:44px;padding:8px 12px;border:1px solid #c8e2e4;border-radius:8px;color:#087e8f;font-size:13px;font-weight:600;white-space:nowrap}.detail-open:hover,.detail-heading .fleet-link:hover{background:#edf9f9}
 @media(max-width:760px){.case-utilities{grid-template-columns:1fr}.session-panel>summary{min-height:68px}.detail-heading{align-items:center}.detail-heading .fleet-link{font-size:12px;padding:7px 10px}.detail-record{gap:8px}.detail-record strong{font-size:13px}.detail-record small{font-size:12px}.detail-open{font-size:12px;padding:7px 9px}}
+
+/* Рабочее место: акцент на выбранной машине и следующем действии. */
+:root{--ink:#173238;--muted:#627a7e;--line:#dce9e9;--accent:#087f8d;--accent-soft:#e5f6f5}
+body,.app{background:#f6fafa}
+.topbar{background:rgba(255,255,255,.97);border-bottom:1px solid #dce9e9}
+.logo{font-size:13px;font-weight:750;letter-spacing:.005em}
+.logo>span{width:36px;height:36px;border-radius:11px;background:#0a4750;color:#a1f1ed}
+.topbar nav button{font-weight:600;font-size:14px}
+.control-column{background:#f4f9f8;padding:26px 20px}
+.vehicle-select-button{min-height:72px;border-color:#cfe2e1;border-radius:12px;box-shadow:0 3px 12px #173e3e08}
+.vehicle-select-button:hover{border-color:#69b6b9}
+.diagnose-button,.start-diagnosis,.button.primary,.confirm-button{border-radius:10px;background:#087f8d;font-weight:700}
+.chat-column{max-width:920px;background:#fff}
+.chat-head h1{font-weight:750;letter-spacing:-.025em}
+.chat-head .eyebrow{color:#087f8d;font-weight:650}
+.message p{color:#20383c;line-height:1.72}
+.message-author{color:#527074;font-size:13px}
+.agent-icon{background:#dff4f2;color:#087f8d}
+.message.user p{background:#eaf4f3;border:1px solid #d8eae8}
+.message-sources summary{width:fit-content;padding:0 10px;margin-left:-10px;border-radius:8px;color:#087987}
+.message-sources summary:hover{background:#edf8f7}
+.diagnosis-summary{background:#f4fbfa;border-color:#cfe9e6}
+.action-zone{padding:16px;border-radius:12px;background:#eff9f7;border-color:#cce8e4}
+.ask-form{border-radius:16px;border-color:#c8dddd;box-shadow:0 6px 24px #173e3e0b}
+.ask-form button{border-radius:12px}
+.quick-questions button{border-color:#d6e8e6;color:#376a70}
+.session-panel,.case-utilities details{border-color:#d4e7e5;box-shadow:0 2px 9px #173e3e06}
+.session-panel>summary{min-height:74px}
+.session-label strong{font-size:15px}.session-label small{font-size:13px}
+.fleet-page{max-width:1050px}
+.fleet-head h1,.detail-head h1{font-weight:750}
+.fleet-stats{border-color:#d5e8e6;box-shadow:0 5px 20px #173e3e08}
+.fleet-stat.active{background:#eaf8f6}
+.fleet-search{border-radius:11px}
+.fleet-row{padding:16px 10px;border-radius:8px}
+.fleet-row:hover{background:#eff8f7}
+.detail-lines{stroke:#078b94;stroke-width:2}
+button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,summary:focus-visible{outline-color:#087f8d}
+@media(max-width:760px){
+ .topbar{height:62px;padding:0 16px}.topbar nav{top:62px}
+ .workbench{min-height:calc(100dvh - 62px)}
+ .chat-column{padding:0 16px max(24px,env(safe-area-inset-bottom))}
+ .mobile-vehicle{margin-top:12px;padding:12px;border:1px solid #d7e9e7;border-radius:13px;background:#f7fbfa}
+ .mobile-vehicle-icon{background:#dff3f0}
+ .mobile-vehicle-change{min-height:44px;padding-left:5px}
+ .messages{padding-top:26px}.message{gap:10px;margin-bottom:25px}
+ .message p{font-size:16px;line-height:1.65}
+ .ask-form{padding:14px 12px 10px}
+ .fleet-page{padding:24px 16px}.fleet-head h1{font-size:25px}
+ .fleet-stat{min-height:100px}.fleet-row{padding:14px 6px}
+}
+
+/* Единые поверхности и элементы управления во всех разделах. */
+.vehicle-picker>label:not(.native-select-hidden),.modal label,.sheet label{color:#49686c;font-weight:600}
+.vehicle-picker select,.modal select,.modal textarea,.sheet select,.feedback-form select,.feedback-form textarea,.handover-text{border:1px solid #cfe0df;border-radius:10px;background:#fff;color:#173238;line-height:1.5}
+.vehicle-facts{padding:13px 0;margin:8px 0 12px;border-top:1px solid #e0eceb;gap:11px}
+.vehicle-facts svg,.card-title svg{color:#168b93}
+.history-card,.tickets-mini{border-color:#dce9e8}
+.chart .grid,.detail-grid{stroke:#dfeae9}.chart .trend{stroke:#138d96}.chart circle{stroke:#f4f9f8;stroke-width:2}
+.recording-warning,.clarification-banner{margin:12px 0;padding:13px 15px;border:1px solid #f0ddb6;border-radius:10px;background:#fff9ed;color:#76541c;font-size:14px;line-height:1.55}
+.metrics{gap:5px 12px}.metrics span{color:#687f80;line-height:1.5}
+.recommendation-details{border-color:#dbeae8}.recommendation-details>summary{min-height:52px;color:#205c62}
+.recommendation-grid{gap:10px}.recommendation-grid article{padding:16px;border:1px solid #dfedeb;border-radius:11px;background:#fbfefd}
+.recommendation-grid h3{font-size:14px;color:#234e52}.recommendation-grid p{color:#344d50;line-height:1.65}
+.source-inline{margin-left:5px;padding:4px 7px;border-radius:5px;font-weight:700}.source-inline:hover{background:#cfece9}
+.source-column.mobile-open{background:#fbfefd;border-color:#d5e9e6}
+.source-head{border-color:#dcebea}.source-close,.modal-close,.sheet-close{border-radius:10px}.source-close:hover,.modal-close:hover,.sheet-close:hover{background:#e8f5f3}
+.source-tabs button{padding:0 13px;border-radius:8px;font-size:13px}.source-document{background:#fff;box-shadow:0 4px 18px #173e3e08}
+.source-document h3{font-size:16px}.source-engine{font-size:13px;line-height:1.5}.source-document blockquote{background:#f1f8f6;padding:16px;line-height:1.7}.verified{font-size:12px}
+.feedback-form{padding-top:2px}.feedback-option:hover{border-color:#85c8c5;background:#f7fcfb}.feedback-save:hover{background:#086b76}
+.session-timeline>li{padding:16px 0}.journal-evidence summary{min-height:40px;display:flex;align-items:center;font-weight:600;color:#087f8d}
+.case-utilities>.button:hover,.case-utilities .similar-cases>summary:hover{background:#edf8f6}
+.fleet-head{padding-bottom:4px}.fleet-head>svg{width:42px;height:42px;padding:9px;border-radius:12px;background:#e1f4f1}
+.fleet-stat{gap:9px 12px}.fleet-stat svg{width:21px;height:21px}.fleet-stat span{color:#526e71}
+.fleet-review{padding:18px 20px;border:1px solid #dbeae8;border-radius:12px;background:#f8fcfb}
+.fleet-review h2,.fleet-list h2,.detail-block h2{font-size:17px;font-weight:700}.fleet-review p{font-size:13px;line-height:1.5}.review-case{background:transparent;min-height:48px;color:#26616a;font-size:14px;font-weight:600}
+.fleet-list-head{gap:12px}.fleet-list-head h2{margin:0}.fleet-all{color:#087f8d;font-size:13px}.fleet-row{border-top:1px solid #e1edeb}
+.fleet-dot{width:10px;height:10px}.fleet-row small{color:#657d80}.badge{font-weight:650}
+.fleet-back{padding:0;color:#087f8d;font-size:14px;font-weight:650}.detail-head{margin:12px 0 24px}.detail-block{border-color:#dceae8;padding:22px 0}
+.detail-chart{padding:12px;border:1px solid #e0eeec;border-radius:12px;background:#f8fcfb}.detail-history-title{color:#244b4e}
+.detail-record{padding:14px 2px;border-color:#e1edeb}.detail-open:hover{border-color:#7cc7c5}
+.modal-bg,.sheet-backdrop{background:#102f34a6;backdrop-filter:blur(2px)}
+.modal,.sheet{padding:28px;border:1px solid #dcebe9;border-radius:18px;box-shadow:0 22px 65px #103a3b35}
+.modal h2,.sheet h2{padding-right:36px;font-size:23px;letter-spacing:-.02em}.modal-sub,.sheet p{color:#607b7e;line-height:1.6}
+.modal .eyebrow{color:#0b858d;letter-spacing:0}.draft-facts{gap:8px}.draft-facts span{padding:13px;border-radius:9px;background:#eff8f6;font-size:12px}.draft-facts strong{font-size:14px}
+.draft-refs{padding:16px;border-color:#dbeae8;border-radius:10px;font-size:14px}.draft-refs p{color:#226b72}.draft-refs span{line-height:1.5}
+.confirm-button{min-height:50px}.handover-text{font-size:15px}.vehicle-options>button{border-radius:8px;padding:14px 12px}.vehicle-options>button:hover{background:#f0f9f7}.vehicle-options>button strong{font-size:15px}.vehicle-options>button small,.vehicle-options>button span{font-size:13px}
+.notice{border-color:#b8dfd3;border-radius:10px;box-shadow:0 8px 24px #153e3820;font-size:14px}
+@media(max-width:760px){
+ .control-column.controls-open{margin:12px 16px 0;padding:18px;border:1px solid #d7e9e7;border-radius:13px}
+ .control-column.controls-open .eyebrow{padding-right:45px}
+ .vehicle-picker{padding-bottom:4px;border:0}
+ .diagnose-button{min-height:50px;font-size:14px}
+ .fleet-review{padding:16px;margin:18px 0}.fleet-stat{padding:14px 12px}
+ .fleet-row-main strong,.fleet-row-main small{overflow-wrap:anywhere}.fleet-row .badge{white-space:normal;text-align:center}
+ .detail-head{align-items:center}.detail-block .button.primary{width:100%;min-height:50px}
+ .detail-heading{gap:10px;flex-wrap:wrap}.detail-heading span{font-size:12px}
+ .modal,.sheet{padding:24px 18px max(24px,env(safe-area-inset-bottom));border-radius:20px 20px 0 0}
+ .draft-facts{grid-template-columns:repeat(3,minmax(0,1fr))}.draft-facts span{padding:10px 8px;overflow-wrap:anywhere}.draft-facts strong{font-size:12px}
+ .source-document blockquote{font-size:15px}.feedback-form textarea{font-size:16px}
+}
+
+/* Современная рабочая среда: спокойный фон и ясный фокус на диалоге. */
+:root{--ink:#19363b;--muted:#647e81;--line:#dce9e7;--accent:#087d87;--accent-soft:#e1f4f1}
+body,.app{background:#f2f7f6}
+.topbar{height:70px;padding:0 32px;background:#fff;border-bottom:1px solid #e1ecea;box-shadow:0 2px 14px #163e3d08}
+.logo{font-size:13px;letter-spacing:.025em}.logo>span{width:40px;height:40px;border-radius:13px;background:#103f45;color:#9cece5}
+.topbar nav{align-self:center;gap:4px;padding:4px;border-radius:12px;background:#f1f6f5}
+.topbar nav button{min-height:40px;padding:0 15px;border-radius:9px;color:#60797b;box-shadow:none!important}
+.topbar nav button.active{background:#fff;color:#145b63;box-shadow:0 2px 8px #1a494414!important}
+.workbench{min-height:calc(100dvh - 70px);grid-template-columns:270px minmax(0,1fr)}
+.control-column{background:#f6faf9;padding:28px 20px;border-color:#e0ecea}
+.vehicle-picker .eyebrow{letter-spacing:.04em;font-size:10px;color:#78918f}
+.vehicle-select-button{min-height:78px;padding:13px 14px;border-color:#dbe9e6;background:#fff;box-shadow:0 6px 22px #143a3410}
+.vehicle-select-button strong{font-size:17px;letter-spacing:-.02em}
+.vehicle-picker select{min-height:48px;border-color:#dbe9e6;border-radius:10px}
+.diagnose-button{min-height:52px;box-shadow:0 5px 14px #087f8d24}
+.chat-column{width:min(100%,960px);padding:36px clamp(24px,5vw,76px);background:#fff}
+.chat-head{padding-bottom:24px}.chat-head h1{font-size:27px}.chat-head h1 span{font-size:14px;margin-top:6px}
+.messages{padding-top:30px}.message{gap:14px;margin-bottom:32px}.agent-icon{width:36px;height:36px;flex-basis:36px;border-radius:12px;background:#ddf4ef}
+.message-author{margin:2px 0 8px;font-size:13px;color:#40686a}.message p{font-size:16px;line-height:1.75;color:#284245}
+.message.user p{padding:13px 17px;border:0;background:#e8f3f1;border-radius:17px 17px 5px 17px}
+.message-sources summary{min-height:40px;background:#f3f8f7;color:#32747a;padding:0 12px;margin:0;border:1px solid #e2eeec}
+.ask-form{padding:16px;border:1px solid #cfdfdd;border-radius:18px;box-shadow:0 8px 30px #163e3d0c}.ask-form textarea{min-height:50px}.ask-form button{width:42px;height:42px;border-radius:13px}
+.quick-questions{gap:8px;margin-top:12px}.quick-questions button{background:#f8fbfa;padding:8px 13px;border-color:#e0ece9;color:#527579}
+.diagnosis-summary{border-radius:14px}.recommendation-grid article,.session-panel,.case-utilities details{border-radius:14px}
+.fleet-page{max-width:1080px;padding:48px 32px}.fleet-head h1{font-size:32px}.fleet-stats{gap:10px;border:0;box-shadow:none;overflow:visible;background:none}
+.fleet-stat{min-height:122px;border:1px solid #dfebea!important;border-radius:14px;box-shadow:0 6px 22px #173e3e08}.fleet-stat.active{border-color:#8bcac6!important;box-shadow:inset 0 -3px #0991a2,0 6px 22px #173e3e08}
+.fleet-review{background:#fff;box-shadow:0 6px 22px #173e3e08}.fleet-list{padding:22px;background:#fff;border:1px solid #e0ecea;border-radius:16px;box-shadow:0 6px 22px #173e3e08}
+.fleet-search{background:#f8fbfa}.fleet-search input{background:transparent}.detail-block{background:#fff;border:1px solid #e0ecea;border-radius:14px;padding:22px;margin-bottom:12px}
+.modal,.sheet{box-shadow:0 25px 80px #0b33363d}
+@media(max-width:760px){
+ .topbar{height:64px;padding:0 16px}.topbar nav{top:64px;align-self:auto;gap:3px;border-radius:0 0 14px 14px;padding:8px;background:#fff}.topbar nav button{min-height:48px}.logo>span{width:38px;height:38px}
+ .workbench{min-height:calc(100dvh - 64px)}.chat-column{padding:0 16px max(26px,env(safe-area-inset-bottom))}
+ .mobile-vehicle{margin-top:14px;min-height:76px;padding:12px;border-radius:15px;background:#f5faf9;box-shadow:0 3px 14px #173e3e08}
+ .mobile-vehicle-icon{width:44px;height:44px;flex-basis:44px;border-radius:13px}.mobile-vehicle-info strong{font-size:16px}
+ .messages{padding-top:28px}.message{gap:10px;margin-bottom:28px}.agent-icon{width:30px;height:30px;flex-basis:30px;border-radius:10px}.message p{font-size:16px;line-height:1.65}
+ .start-diagnosis{min-height:54px;box-shadow:0 5px 16px #087f8d25}.ask-form{padding:14px;border-radius:16px}
+ .fleet-page{padding:28px 16px}.fleet-head h1{font-size:27px}.fleet-stats{gap:8px}.fleet-stat{min-height:105px;padding:14px}.fleet-list{padding:16px;border-radius:14px}.fleet-row{min-height:80px}.detail-block{padding:18px}
+}
+.vehicle-history-note{margin:16px 0;padding:16px 18px;border-left:3px solid #76beb8;border-radius:0 10px 10px 0;background:#f2f9f7;color:#345a5d;font-size:14px;line-height:1.55}.vehicle-history-note strong{color:#23494c}.vehicle-history-note p{margin:7px 0 0}

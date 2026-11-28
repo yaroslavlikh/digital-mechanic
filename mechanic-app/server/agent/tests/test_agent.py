@@ -34,7 +34,7 @@ def test_clarification_requests_scope():
 
 @patch("server.agent.service.requests.post")
 def test_ml_tool_validates_session(post):
-    post.return_value = Mock(status_code=200, json=lambda: {"session_id": "S-1"})
+    post.return_value = Mock(status_code=200, json=lambda: {"session_id": "S-1", "vehicle_id": "V", "status": "normal", "anomaly_type": None, "anomaly_title": None, "anomaly_score": 0.1, "confidence": 0.9, "signal_quality": "good", "description": "", "model_version": "test"})
     post.return_value.raise_for_status = Mock()
     assert diagnose_tool.invoke({"vehicle_id": "V", "session_id": "S-1"})["session_id"] == "S-1"
 
@@ -66,3 +66,36 @@ def test_required_graph_target_is_enforced():
         "requiredIds": ["b"], "missingRequirements": ["5.2"],
     }])
     assert verdict["status"] == "insufficient"
+
+
+def test_measurements_require_source_support():
+    from server.agent.service import unsupported_measurements
+    sources = [{"text": "В учебном примере значение составляет 2,5 МПа."}]
+    assert not unsupported_measurements("Значение 2.5 МПа", sources)
+    assert unsupported_measurements("Значение 3 МПа", sources)
+    assert unsupported_measurements("Значение 2,5 кПа", sources)
+
+
+def test_explicit_appendix_reference_stays_in_document():
+    from server.agent.service import graph_edges, required_appendices
+    assert required_appendices('Выполните проверку согласно приложению А.') == {'А'}
+    rows = [
+        {'id': 'source', 'documentId': 'one', 'pdfPage': 1, 'text': 'Проверить согласно приложению А.'},
+        {'id': 'right', 'documentId': 'one', 'pdfPage': 2, 'text': 'Приложение А\nУсловия.'},
+        {'id': 'wrong', 'documentId': 'two', 'pdfPage': 2, 'text': 'Приложение А\nДругие условия.'},
+    ]
+    edges = graph_edges(rows)
+    assert ('right', 'source', 'requires') in edges
+    assert not any('wrong' in edge[:2] and 'source' in edge[:2] for edge in edges)
+
+
+def test_incomplete_diagnostic_response_is_rejected():
+    from unittest.mock import Mock, patch
+    with patch('server.agent.service.requests.post') as post:
+        post.return_value = Mock(json=lambda: {'vehicle_id': 'V', 'session_id': 'S-1'})
+        try:
+            diagnose_tool.invoke({'vehicle_id': 'V', 'session_id': 'S-1'})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('incomplete result must not be treated as a diagnosis')

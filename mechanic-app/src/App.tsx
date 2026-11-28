@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Activity, AlertTriangle, ArrowRight, BookOpen, Check, CheckCircle2, ChevronRight, CircleGauge, ClipboardCheck, FileText, Gauge, History, Menu, MessageSquareText, Send, ShieldCheck, Truck, Wrench, X, XCircle } from 'lucide-react'
 import { FeedbackForm, SessionJournal } from './components/SessionJournal'
-import { diagnosticPolicy, latestSession, mlTool, queryMatchesEvidence, ragTool, toirTool, unsupportedQueryTerms, urgencyFor, vehicles, type Session, type Vehicle } from './lib/engine'
+import { diagnosticPolicy, latestSession, mlTool, ragTool, toirTool, urgencyFor, vehicles, type Session, type Vehicle } from './lib/engine'
 import { validateEvidenceSet } from './lib/graph'
 import { addEntry, journalStorageKey, latestFeedback, loadJournal, outcomes, reasons, sessionKey, type FeedbackInput, type JournalEntry, type TicketPayload } from './lib/journal'
 import './App.css'
@@ -12,6 +12,7 @@ type Ticket = { ticket_id: string; vehicle_id: string; session_id: string; creat
 const initialVehicle = vehicles.find(v => v.vehicle_id === 'E549YT198') || vehicles[0]
 const initialSession = initialVehicle.sessions.find(s => s.session_id === 'S-0011') || latestSession(initialVehicle)
 const statusText = { normal: 'Норма', anomaly: 'Отклонение', check_failed: 'Сбой записи' }
+const operationalState = (s:Session) => s.status === 'anomaly' && (s.anomaly_score ?? 0) >= .7 ? 'quarantine' : s.status === 'normal' ? 'ready' : 'planned'
 
 function savedTickets(): Ticket[] {
   try {
@@ -72,6 +73,8 @@ export default function App() {
   const [legacyTickets] = useState(savedTickets)
   const [notice, setNotice] = useState('')
   const [openJournal, setOpenJournal] = useState(false)
+  const [pendingClarification, setPendingClarification] = useState<{question:string}|null>(null)
+  const [fleetFilter, setFleetFilter] = useState<'all'|'planned'|'quarantine'>('all')
 
   useEffect(() => {
     function sync(event: StorageEvent) {
@@ -101,13 +104,15 @@ export default function App() {
   ].filter(Boolean)
   const messages = chatMessages(events, vehicle, sessionId)
   const session = vehicle.sessions.find(s => s.session_id === sessionId) || latestSession(vehicle)
-  const history = vehicle.sessions.slice(-5)
+  const history = vehicle.sessions.filter(s => new Date(session.checked_at).getTime() - new Date(s.checked_at).getTime() <= 31*86400000)
+  const historyGrowth = history.length > 1 && (history.at(-1)!.anomaly_score ?? 0) > (history[0].anomaly_score ?? 0)
   const fleet = useMemo(() => vehicles.map(v => ({ vehicle: v, latest: latestSession(v) })), [])
   const fleetCounts = {
-    normal: fleet.filter(x => x.latest.status === 'normal').length,
-    anomaly: fleet.filter(x => x.latest.status === 'anomaly').length,
-    failed: fleet.filter(x => x.latest.status === 'check_failed').length,
+    ready: fleet.filter(x => operationalState(x.latest) === 'ready').length,
+    planned: fleet.filter(x => operationalState(x.latest) === 'planned').length,
+    quarantine: fleet.filter(x => operationalState(x.latest) === 'quarantine').length,
   }
+  const visibleFleet = fleet.filter(x => fleetFilter === 'all' || operationalState(x.latest) === fleetFilter)
   const feedbackCases = Object.entries(journal).flatMap(([session, entries]) => {
     const review = entries.filter(event => event.kind === 'feedback').at(-1)
     return review ? [{ session, review }] : []
@@ -156,6 +161,7 @@ export default function App() {
     setSelectedSource(0)
     setDraftOpen(false)
     setOpenJournal(false)
+    setPendingClarification(null)
     setInput('')
   }
 
@@ -182,35 +188,45 @@ export default function App() {
         message = `Предполагаемое отклонение: ${result.anomaly_title}. ${result.description} Для подтверждения нужна проверка на машине.`
       }
       const found = result.status === 'anomaly' && result.signal_quality !== 'bad' && policy === 'okay'
-        ? ragTool.search(`${result.anomaly_title} ${result.description} проверка ремонт риск эксплуатация`, vehicle.engine_model)
+        ? result.sources ?? []
         : []
       record({ kind: 'diagnosis', result, message, sources: found })
     } catch (error) {
       const detail = error instanceof Error ? error.message : 'Ошибка соединения'
-      record({ kind: 'diagnosisError', message: `Не удалось получить результат. ${detail}. Проверьте mock-сервис и повторите запрос.` })
+      record({ kind: 'diagnosisError', message: `Не удалось получить результат. ${detail}. Проверьте Python-агента и mock-сервисы, затем повторите запрос.` })
     } finally {
       requestInProgress.current = false
       setBusy(false)
     }
   }
 
-  function ask(event: FormEvent) {
+  async function ask(event: FormEvent) {
     event.preventDefault()
     const question = input.trim()
     if (!question || requestInProgress.current) return
     setInput('')
-    const unsupported = unsupportedQueryTerms(question)
-    const found = unsupported.length ? [] : ragTool.search(`${question} ${diagnosis?.anomaly_title || ''}`, vehicle.engine_model)
-    const isMatch = !unsupported.length && found.length > 0 && found[0].score >= 2.2 && queryMatchesEvidence(question, found[0].text)
-    const answerGate = isMatch ? validateEvidenceSet(found, [], `${question} ${diagnosis?.anomaly_title || ''}`) : undefined
-    const answer = answerGate?.status === 'conflict'
-      ? `Найдены противоречивые указания: ${answerGate.reason} Показаны все связанные страницы; однозначный норматив не выбираю. Уточните применимость у ответственного специалиста или производителя.`
-      : isMatch
-      ? found[0].text
-      : `В руководствах для ${vehicle.engine_model} недостаточно данных для точного ответа. Сверьте фактические признаки на машине.`
-    record({ kind: 'question', question, answer, sources: isMatch ? found : [] })
-    setSourceEvent(null)
-    setSelectedSource(0)
+    requestInProgress.current = true
+    setBusy(true)
+    try {
+      const original = pendingClarification?.question || question
+      const clarification = pendingClarification ? question : ''
+      const result = await ragTool.search(`${original} ${diagnosis?.anomaly_title || ''}`, vehicle.engine_model, clarification)
+      const answerGate = result.gate
+      const answer = answerGate?.status === 'conflict'
+        ? `Найдены противоречивые указания: ${answerGate.reason} Однозначный норматив не выбираю. Уточните применимость у ответственного специалиста.`
+        : result.gate.status === 'sufficient' ? result.answer
+        : result.needs_clarification ? `Оснований недостаточно. ${result.follow_up}` : `Данных недостаточно: ${result.gate.reason}. Точный ответ не формирую.`
+      setPendingClarification(result.needs_clarification ? { question: original } : null)
+      record({ kind: 'question', question, answer, sources: result.gate.status !== 'insufficient' ? result.sources : [] })
+      setSourceEvent(null)
+      setSelectedSource(0)
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Ошибка соединения'
+      record({ kind: 'question', question, answer: `Поиск не выполнен: ${detail}. Проверьте Python-агента.`, sources: [] })
+    } finally {
+      requestInProgress.current = false
+      setBusy(false)
+    }
   }
 
   function saveFeedback(value: FeedbackInput) {
@@ -262,7 +278,7 @@ export default function App() {
  return <div className="app">
   {storageError && <p className="journal-storage-error" role="alert">Браузер не сохранил журнал. Записи видны до закрытия вкладки.</p>}
   <header className="topbar"><button className="logo" onClick={()=>setMode('mechanic')}><span><Wrench size={21}/></span>ЦИФРОВОЙ МЕХАНИК</button><nav className={navOpen?'open':''}><button className={mode==='mechanic'?'active':''} onClick={()=>{setMode('mechanic');setNavOpen(false)}}><MessageSquareText size={17}/>Пост диагностики</button><button className={mode==='fleet'?'active':''} onClick={()=>{setMode('fleet');setNavOpen(false)}}><CircleGauge size={17}/>Главный механик</button></nav><div className="system-status"><i/>Mock-контур · НейроДВС</div><button className="menu" onClick={()=>setNavOpen(!navOpen)} aria-label="Меню">{navOpen?<X/>:<Menu/>}</button></header>
-  {mode==='fleet'?<main className="fleet-page"><div className="page-heading"><div><p>УПРАВЛЕНИЕ ПАРКОМ</p><h1>Состояние автопарка</h1><span>Последняя проверка каждого ТС · 50 машин</span></div><div className="fleet-total"><strong>{vehicles.length}</strong><span>ТС под контролем</span></div></div><section className="fleet-stats"><div className="normal"><CheckCircle2/><strong>{fleetCounts.normal}</strong><span>Готовы к работе</span></div><div className="anomaly"><AlertTriangle/><strong>{fleetCounts.anomaly}</strong><span>Требуют внимания</span></div><div className="failed"><XCircle/><strong>{fleetCounts.failed}</strong><span>Нужна повторная запись</span></div></section>
+  {mode==='fleet'?<main className="fleet-page"><div className="page-heading"><div><p>УПРАВЛЕНИЕ ПАРКОМ</p><h1>Состояние автопарка</h1><span>Последняя проверка каждого ТС · 50 машин</span></div><div className="fleet-total"><strong>{vehicles.length}</strong><span>ТС под контролем</span></div></div><section className="fleet-stats"><button className="normal" onClick={()=>setFleetFilter('all')}><CheckCircle2/><strong>{fleetCounts.ready}</strong><span>Готовы к работе</span></button><button className={fleetFilter==='planned'?'anomaly selected':'anomaly'} onClick={()=>setFleetFilter(fleetFilter==='planned'?'all':'planned')}><AlertTriangle/><strong>{fleetCounts.planned}</strong><span>Требуют внимания · плановый контроль</span></button><button className={fleetFilter==='quarantine'?'failed selected':'failed'} onClick={()=>setFleetFilter(fleetFilter==='quarantine'?'all':'quarantine')}><XCircle/><strong>{fleetCounts.quarantine}</strong><span>В карантине · критические отклонения</span></button></section>
    <section className="fleet-review" aria-labelledby="review-title">
     <h2 id="review-title">Итоги проверок на машинах</h2>
     <p><strong>{reviewCount ? `${Math.round(outcomeCounts.confirmed / reviewCount * 100)}% подтверждений` : 'Пока нет однозначных итогов'}</strong>
@@ -287,9 +303,9 @@ export default function App() {
       )
     })}
    </section>
-   <section className="fleet-table"><div className="table-title"><h2>Приоритетные ТС</h2><span>Сортировка: отклонения → сбой → норма</span></div>{[...fleet].sort((a,b)=>(a.latest.status==='anomaly'?0:a.latest.status==='check_failed'?1:2)-(b.latest.status==='anomaly'?0:b.latest.status==='check_failed'?1:2)||(b.latest.anomaly_score||0)-(a.latest.anomaly_score||0)).map(({vehicle:v,latest})=><button className="fleet-row" key={v.vehicle_id} disabled={busy} onClick={()=>{resetFor(v,latest.session_id);setMode('mechanic')}}><span className={`status-dot ${latest.status}`}/><div className="fleet-id"><strong>{v.vehicle_id}</strong><small>{v.garage_no} · {v.make}{v.model?` ${v.model}`:''}</small></div><span>{v.engine_model}</span><span>{latest.anomaly_title||statusText[latest.status]}</span><strong>{latest.anomaly_score===null?'—':latest.anomaly_score.toFixed(2)}</strong><ChevronRight/></button>)}</section></main>:
+   <section className="fleet-table"><div className="table-title"><h2>Приоритетные ТС</h2><span>Сортировка: отклонения → сбой → норма</span></div>{[...visibleFleet].sort((a,b)=>(a.latest.status==='anomaly'?0:a.latest.status==='check_failed'?1:2)-(b.latest.status==='anomaly'?0:b.latest.status==='check_failed'?1:2)||(b.latest.anomaly_score||0)-(a.latest.anomaly_score||0)).map(({vehicle:v,latest})=><button className="fleet-row" key={v.vehicle_id} disabled={busy} onClick={()=>{resetFor(v,latest.session_id);setMode('mechanic')}}><span className={`status-dot ${latest.status}`}/><div className="fleet-id"><strong>{v.vehicle_id}</strong><small>{v.garage_no} · {v.make}{v.model?` ${v.model}`:''}</small></div><span>{v.engine_model}</span><span>{latest.anomaly_title||statusText[latest.status]}</span><strong>{latest.anomaly_score===null?'—':latest.anomaly_score.toFixed(2)}</strong><ChevronRight/></button>)}</section></main>:
   <main className="workbench"><section className="control-column"><div className="vehicle-picker"><p className="eyebrow">ТРАНСПОРТНОЕ СРЕДСТВО</p><label>Госномер<select disabled={busy} value={vehicle.vehicle_id} onChange={e=>{const v=vehicles.find(x=>x.vehicle_id===e.target.value)!;resetFor(v,latestSession(v).session_id)}}>{vehicles.map(v=><option key={v.vehicle_id} value={v.vehicle_id}>{v.vehicle_id} · {v.garage_no} · {v.engine_model}</option>)}</select></label><label>Сессия<select disabled={busy} value={sessionId} onChange={e=>resetFor(vehicle,e.target.value)}>{vehicle.sessions.map(s=><option key={s.session_id} value={s.session_id}>{s.session_id} · {new Date(s.checked_at).toLocaleDateString('ru-RU')} · {statusText[s.status]}</option>)}</select></label><div className="vehicle-facts"><span><Truck size={16}/>{vehicle.make}{vehicle.model?` ${vehicle.model}`:''}</span><span><Gauge size={16}/>{vehicle.engine_model} · {vehicle.fuel}</span></div><button className="diagnose-button" onClick={diagnose} disabled={busy}><Activity size={19}/>{busy?'Выполняется…':'Получить результат диагностики'}<ArrowRight size={18}/></button></div>
-   <div className="history-card"><div className="card-title"><History size={17}/><h3>Динамика проверок</h3><span>последние {history.length}</span></div><div className="chart"><svg viewBox="0 0 300 110" role="img" aria-label="График anomaly score"><path d="M10 90H290M10 50H290M10 10H290" className="grid"/><polyline points={history.map((s,i)=>`${15+i*(270/Math.max(1,history.length-1))},${95-(s.anomaly_score||0)*80}`).join(' ')} fill="none" className="trend"/>{history.map((s,i)=><circle key={s.session_id} cx={15+i*(270/Math.max(1,history.length-1))} cy={95-(s.anomaly_score||0)*80} r="5" className={s.status}/>)}</svg><div className="chart-labels">{history.map(s=><span key={s.session_id}>{s.session_id.replace('S-','S')}</span>)}</div></div></div>
+   <div className="history-card"><div className="card-title"><History size={17}/><h3>Динамика проверок</h3><span>последние {history.length}</span></div><div className="chart"><svg viewBox="0 0 300 110" role="img" aria-label="График anomaly score"><path d="M10 90H290M10 50H290M10 10H290" className="grid"/><polyline points={history.map((s,i)=>`${15+i*(270/Math.max(1,history.length-1))},${95-(s.anomaly_score||0)*80}`).join(' ')} fill="none" className="trend"/>{history.map((s,i)=><circle key={s.session_id} cx={15+i*(270/Math.max(1,history.length-1))} cy={95-(s.anomaly_score||0)*80} r="5" className={s.status}/>)}</svg><div className="chart-labels">{history.map(s=><span key={s.session_id}>{s.session_id.replace('S-','S')}</span>)}</div></div><p className="history-explanation">{historyGrowth ? 'Anomaly score вырос за последний месяц: нужна внеплановая дефектовка сейчас, без переноса на следующую неделю.' : 'Динамика за последний месяц; решение принимается по фактическим проверкам и текущему отклонению.'}</p></div>
    <div className="tickets-mini"><div className="card-title"><ClipboardCheck size={17}/><h3>Заявки по ТС</h3><span>{tickets.filter(t=>t.vehicle_id===vehicle.vehicle_id).length}</span></div>{tickets.filter(t=>t.vehicle_id===vehicle.vehicle_id).slice(0,3).map(t=><div className="ticket-line" key={`${t.ticket_id}/${t.createdAt}`}><CheckCircle2 size={15}/><strong>{t.ticket_id}</strong><span>{t.session_id}</span></div>)}{!tickets.some(t=>t.vehicle_id===vehicle.vehicle_id)&&<p>Заявок пока нет</p>}</div>
   </section>
   <section className="chat-column"><div className="chat-head"><div><p className="eyebrow">ДИАГНОСТИЧЕСКИЙ ДИАЛОГ</p><h1>{vehicle.vehicle_id}<span>{vehicle.engine_model}</span></h1></div><span className="model-badge">ML: {diagnosis?.model_version||session.model_version}</span></div>{currentResult && diagnosis && (
@@ -307,10 +323,16 @@ export default function App() {
     {diagnosis.signal_quality === 'warning' && <p className="recording-warning">На записи есть помехи. Учтите это при подтверждении.</p>}
    </section>
    )}
+   {diagnosis?.recommendation&&<section className="recommendation-grid" aria-label="Технические рекомендации">
+    <article><h3>Наблюдаемые признаки</h3><p>{diagnosis.recommendation.observed}</p></article>
+    <article><h3>Вероятные причины</h3>{diagnosis.recommendation.possible_causes.map(text=><p key={text}>{text}</p>)}</article>
+    {([['Риски',diagnosis.recommendation.risks],['Необходимые проверки',diagnosis.recommendation.checks],['Возможные ремонтные действия',diagnosis.recommendation.repairs]] as const).map(([title,items])=><article key={title}><h3>{title}</h3>{items.length?items.map(item=><p key={`${item.manual}/${item.pdf_page}/${item.text}`}>{item.text}{item.manual&&<small>{item.manual}, PDF {item.pdf_page}</small>}</p>):<p>Данных в найденных руководствах недостаточно.</p>}</article>)}
+   </section>}
    <div className="messages">{messages.map(m=><div className={`message ${m.role} ${m.kind||''}`} key={m.id}>{m.role==='agent'&&<div className="agent-icon"><Wrench size={16}/></div>}<div><p>{m.text}</p>{m.kind==='anomaly'&&m.result&&<div className="metrics"><span>anomaly_score <strong>{m.result.anomaly_score?.toFixed(2)}</strong></span><span>confidence <strong>{m.result.confidence?.toFixed(2)}</strong></span><span>запись <strong>{m.result.signal_quality}</strong></span></div>}</div></div>)}</div>
    {canDraft&&<div className="action-zone"><div><ShieldCheck size={20}/><p><strong>Нужна дефектовка?</strong><span>Проверьте черновик перед отправкой. Без подтверждения запрос не уйдёт.</span></p></div><button disabled={busy} onClick={openDraft}>Подготовить заявку<ArrowRight size={17}/></button></div>}
    {diagnosis?.status === 'anomaly' && evidenceGate?.status === 'insufficient' && <p className="recording-warning" role="alert">Заявка не отправляется: {evidenceGate.reason}</p>}
    {diagnosis?.status === 'anomaly' && evidenceGate?.status === 'conflict' && <p className="recording-warning" role="alert">Заявка не отправляется из-за противоречия: {evidenceGate.reason} Показаны оба варианта для уточнения специалистом.</p>}
+   {pendingClarification&&<p className="clarification-banner" role="status">CRAG: ответьте на уточнение — поиск будет повторён с новым контекстом.</p>}
    <form className="ask-form" onSubmit={ask}><textarea value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();ask(e)}}} placeholder="Спросите: какой момент затяжки крышек коренных подшипников?" rows={2}/><div><span>Ответы только по {vehicle.engine_model}</span><button disabled={busy||!input.trim()} aria-label="Отправить"><Send size={18}/></button></div></form><div className="quick-questions"><button onClick={()=>setInput('Почему это опасно?')}>Почему это опасно?</button><button onClick={()=>setInput('Какой момент затяжки крышек коренных подшипников?')}>Момент затяжки</button><button onClick={()=>setInput('Можно ли своим ходом перегнать машину на базу?')}>Можно перегнать?</button></div>
    <SessionJournal key={key} events={events} initiallyOpen={openJournal}/>
    {currentResult && diagnosis?.status !== 'check_failed' && diagnosis?.signal_quality !== 'bad' && (

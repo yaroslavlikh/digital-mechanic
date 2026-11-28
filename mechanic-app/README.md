@@ -1,90 +1,39 @@
-# React + TypeScript + Vite
+# Цифровой механик
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React-интерфейс подключён к Python-агенту с LangChain tools. ML, гибридный RAG с графом и ТОиР вызываются через `server/agent`; при недостатке контекста агент запрашивает уточнение и повторяет поиск с CRAG-контекстом. Отправка заявки требует явного подтверждения.
 
-Currently, two official plugins are available:
+## Запуск
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r server/mock/requirements.txt -r server/agent/requirements.txt
+npm install
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+В отдельных терминалах из каталога `mechanic-app`:
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+.venv/bin/uvicorn mock_ml.app:app --app-dir server/mock --port 8001
+.venv/bin/uvicorn mock_toir.app:app --app-dir server/mock --port 8002
+.venv/bin/uvicorn server.agent.app:app --port 8003
+npm run dev
 ```
 
-## Работа моториста после сигнала
+По умолчанию UI обращается к Python-агенту на `127.0.0.1:8003`; адрес меняется через `VITE_AGENT_URL`. Агент использует `VITE_ML_URL` и `VITE_TOIR_URL` для вызова внешних инструментов. Без `OPENROUTER_API_KEY` работает детерминированный оркестратор инструментов; при наличии ключа `build_model_agent()` создаёт LangChain tool-calling agent с выбранной `AGENT_MODEL`.
 
-Карточка проверки отвечает на три вопроса: что обнаружено, что сделать первым
-и в каком руководстве сверить основание. Чат помогает уточнить результат.
-Заявку в Mock ТОиР механик подтверждает отдельно.
+## Проверки
 
-Журнал привязан к машине и сессии. Он хранит результат Mock ML, вопросы и ответы,
-фрагменты руководств, подтверждённые поля заявки и ответ Mock ТОиР. После
-фактической проверки механик выбирает «Подтвердилось», «Не подтвердилось»
-или «Не удалось проверить» и может оставить комментарий. При расхождении
-нужно указать, какую часть результата стоит проверить.
+```bash
+npx tsx --test tests/graph.test.ts
+.venv/bin/pytest -q server/agent/tests server/mock/tests
+npm run build
+npx playwright test
+```
 
-В режиме главного механика есть список расхождений со ссылками на сессии
-и доля подтверждений среди оценок с однозначным исходом. В расчёте используется
-последняя оценка каждой сессии. Журнал и метрика хранятся в браузере и отражают
-только сессии, разобранные в этом браузере.
+Для E2E должны быть запущены все три сервиса и интерфейс на порту 7100.
+
+## Сценарии
+
+Механик получает результат ML, видит предполагаемое отклонение и источники, задаёт вопросы и подтверждает черновик заявки. Главный механик фильтрует готовые ТС, плановый контроль и карантин, открывает месячную динамику anomaly score и переходит к проверке конкретной машины.
+
+Журнал привязан к машине и сессии. Он хранит ответ ML, вопросы, фрагменты руководств, подтверждённые поля заявки и ответ ТОиР. Итоги фактических проверок и заявки сохраняются в браузере.

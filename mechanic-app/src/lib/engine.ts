@@ -2,7 +2,9 @@ import fleetData from '../data/vehicles.json'
 import knowledgeData from '../data/knowledge.json'
 import { buildGraph, expandEvidence, type EvidenceChunk } from './graph'
 
-export type Session = { session_id: string; checked_at: string; status: 'normal'|'anomaly'|'check_failed'; anomaly_type: string|null; anomaly_title: string|null; anomaly_score: number|null; confidence: number|null; signal_quality: 'good'|'warning'|'bad'; description: string; model_version: string }
+export type RecommendationItem={text:string;manual:string;pdf_page:number|null}
+export type Recommendation={observed:string;possible_causes:string[];risks:RecommendationItem[];checks:RecommendationItem[];repairs:RecommendationItem[];sources:{manual:string;pdf_page:number}[]}
+export type Session = { session_id: string; checked_at: string; status: 'normal'|'anomaly'|'check_failed'; anomaly_type: string|null; anomaly_title: string|null; anomaly_score: number|null; confidence: number|null; signal_quality: 'good'|'warning'|'bad'; description: string; model_version: string; sources?:EvidenceChunk[]; recommendation?:Recommendation }
 export type Vehicle = { vehicle_id: string; garage_no: string; make: string; model: string|null; vehicle_type: string; engine_model: string; fuel: string; sessions: Session[] }
 export type Chunk = { id: string; documentId: string; manual: string; engines: string[]; year: number; pdfPage: number; text: string }
 export type RankedChunk = Chunk & { score: number }
@@ -77,9 +79,11 @@ export function queryMatchesEvidence(query:string,fragment:string){
  return covered/subjects.length>=.75
 }
 
-export const mlTool={name:'Mock ML',async diagnose(vehicleId:string,sessionId:string){const base=import.meta.env.VITE_ML_URL||'http://127.0.0.1:8001';const r=await fetch(`${base}/diagnose`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({vehicle_id:vehicleId,session_id:sessionId})});if(!r.ok)throw new Error(`ML API: ${r.status}`);return await r.json() as Session}}
-export const ragTool={name:'RAG + граф доказательств',search:searchEvidenceGraph}
-export const toirTool={name:'Mock ТОиР',async create(payload:Record<string,unknown>){const base=import.meta.env.VITE_TOIR_URL||'http://127.0.0.1:8002';const r=await fetch(`${base}/tickets`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});if(!r.ok)throw new Error(`ТОиР API: ${r.status}`);return await r.json() as {ticket_id:string;status:string}}}
+const agentBase=()=>import.meta.env.VITE_AGENT_URL||'http://127.0.0.1:8003'
+async function agentPost<T>(path:string,body:Record<string,unknown>):Promise<T>{const r=await fetch(`${agentBase()}${path}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw new Error(`Agent API: ${r.status}`);return await r.json() as T}
+export const mlTool={name:'Python LangChain → ML tool',diagnose:(vehicle_id:string,session_id:string)=>agentPost<Session>('/diagnose',{vehicle_id,session_id})}
+export const ragTool={name:'Python LangChain → гибридный RAG + граф + CRAG',search:(question:string,engine_model:string,clarification='')=>agentPost<{answer:string;sources:EvidenceChunk[];gate:{status:string;reason:string};needs_clarification:boolean;follow_up:string|null;crag_retried:boolean}>('/ask',{question,engine_model,clarification})}
+export const toirTool={name:'Python LangChain → ТОиР tool',create:(payload:Record<string,unknown>)=>agentPost<{ticket_id:string;status:string}>('/tickets',{...payload,confirmed:true})}
 
 export function planTool(input:string){const q=input.toLowerCase();const scores={diagnose:(q.match(/диагност|проверк|результат/g)||[]).length,ticket:(q.match(/заявк|дефектов/g)||[]).length,rag:(q.match(/почему|как|какой|можно|что|провер|опасн|ремонт|момент|давлен/g)||[]).length};return Object.entries(scores).sort((a,b)=>b[1]-a[1])[0][0]}
 export function latestSession(vehicle:Vehicle){return vehicle.sessions[vehicle.sessions.length-1]}

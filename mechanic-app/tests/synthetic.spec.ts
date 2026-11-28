@@ -10,7 +10,7 @@ test('С1: отклонение из Mock ML и доказательная па�
  await expect(page.locator('.messages').getByText('Предполагаемое отклонение: Низкое давление масла',{exact:false})).toBeVisible()
  await expect(page.locator('.messages').getByText('anomaly_score',{exact:false})).toBeVisible()
  await expect(page.locator('.source-document')).toBeVisible()
- await expect(page.locator('.trace')).toContainText('Mock ML')
+ await expect(page.locator('.trace')).toContainText('ML tool')
  expect(errors).toEqual([])
 })
 
@@ -82,7 +82,8 @@ test('Вне базы: нет выдуманного ответа и источ�
  await clean(page)
  await page.getByPlaceholder('Спросите: какой момент затяжки крышек коренных подшипников?').fill('Какой цвет кабины разрешён при ремонте?')
  await page.getByRole('button',{name:'Отправить',exact:true}).click()
- await expect(page.locator('.messages')).toContainText('недостаточно данных для точного ответа')
+ await expect(page.locator('.messages')).toContainText('Оснований недостаточно')
+ await expect(page.locator('.clarification-banner')).toContainText('CRAG')
  await expect(page.locator('.source-document')).toHaveCount(0)
 })
 
@@ -122,4 +123,32 @@ test('Ошибка ТОиР не выдаётся за созданную зая
  await page.getByRole('button',{name:'Подтвердить и создать заявку'}).click()
  await expect(page.locator('.messages')).toContainText('Отправка заявки не подтверждена')
  await expect(page.locator('.messages')).not.toContainText(/Заявка TKT-\d{4} создана/)
+})
+
+
+test('Главный механик: карантин фильтрует ТС и открывает месячную динамику',async({page})=>{
+ await clean(page)
+ await page.getByRole('button',{name:'Главный механик'}).click()
+ const quarantine=page.locator('.fleet-stats .failed')
+ const expected=Number(await quarantine.locator('strong').textContent())
+ await quarantine.click()
+ await expect(page.locator('.fleet-row')).toHaveCount(expected)
+ expect(expected).toBeGreaterThan(0)
+ await page.locator('.fleet-row').first().click()
+ await expect(page.locator('.history-card')).toContainText('последний месяц')
+ await expect(page.getByRole('img',{name:'График anomaly score'})).toBeVisible()
+})
+
+
+test('CRAG: уточнение повторяет исходный поиск и даёт источник',async({page})=>{
+ await clean(page)
+ const input=page.getByPlaceholder('Спросите: какой момент затяжки крышек коренных подшипников?')
+ await input.fill('Как проверить неизвестный узел?')
+ await page.getByRole('button',{name:'Отправить',exact:true}).click()
+ await expect(page.locator('.clarification-banner')).toBeVisible()
+ await input.fill('Проверка давления масла')
+ await page.getByRole('button',{name:'Отправить',exact:true}).click()
+ await expect(page.locator('.clarification-banner')).toHaveCount(0)
+ await expect(page.locator('.source-document')).toBeVisible()
+ await expect(page.locator('.source-tabs')).toContainText('PDF')
 })

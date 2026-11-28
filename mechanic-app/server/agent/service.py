@@ -1,0 +1,265 @@
+"""Python agent tools: ML, hybrid RAG, corrective retrieval and TOIR.
+
+All corpus reads are local. No organizer data is copied into tests or fixtures.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+import requests
+from langchain_core.tools import tool
+
+ROOT = Path(__file__).resolve().parents[2]
+KNOWLEDGE = json.loads((ROOT / "src/data/knowledge.json").read_text())
+CHUNKS = KNOWLEDGE["chunks"]
+ML_URL = os.getenv("VITE_ML_URL", "http://127.0.0.1:8001")
+TOIR_URL = os.getenv("VITE_TOIR_URL", "http://127.0.0.1:8002")
+STOP = set("и в во не что он на я с со как а то все она так его но да ты к у же вы за бы по только ее мне было вот от меня еще нет о из ему теперь когда даже ну вдруг ли если уже или ни быть был него до вас нибудь опять уж вам ведь там потом себя ничего ей может они тут где есть надо ней для мы тебя их чем была сам чтоб без будто чего раз тоже себе под будет ж тогда кто этот того потому этого какой какое совсем ним здесь этом один почти мой тем чтобы нее сейчас были куда зачем всех никогда можно при наконец два об другой хоть после над больше тот через эти нас про всего них какая много разве три эту моя впрочем хорошо свою этой перед иногда лучше чуть том нельзя такой им более всегда конечно всю между".split())
+GENERIC = set("можно нужно нужен разрешено разреш следует стоит будет делать сказать хочу ремонт проверк проверить проверит работ двигател норм допуск правил услов порядок расскаж объясн".split())
+SYNONYMS = {"затяжки": ["момент"], "давления": ["давление"], "давление": ["масла", "масло"], "проверить": ["проверка"], "топливо": ["топливная", "топливоподача"], "стук": ["шум", "стуки"], "дымит": ["дымный", "выхлоп"]}
+
+
+def stem(word: str) -> str:
+    return re.sub(r"(иями|ями|ами|иях|ов|ев|ом|ем|ам|ям|ах|ях|ыми|ими|ого|его|ому|ему|ными|ным|ной|ная|ное|ные|ный|ным|ных|ном|ает|яет|ют|ут|ит|ят|ала|или|ать|ять|еть|ость|ости|а|я|ы|и|у|ю|е|й|о|ь)$", "", word)
+
+
+def tokens(text: str, synonyms: bool = True) -> set[str]:
+    words = re.findall(r"[a-zа-я0-9]+", text.lower().replace("ё", "е"))
+    result = {stem(w) for w in words if len(w) > 1 and w not in STOP}
+    if synonyms:
+        result |= {stem(s) for w in words for s in SYNONYMS.get(w, [])}
+    return result
+
+
+def ngrams(text: str) -> Counter[str]:
+    value = " " + re.sub(r"[^a-zа-я0-9]+", " ", text.lower().replace("ё", "е")) + " "
+    return Counter(value[i:i + 4] for i in range(max(0, len(value) - 3)))
+
+
+def cosine(left: Counter[str], right: Counter[str]) -> float:
+    dot = sum(value * right.get(key, 0) for key, value in left.items())
+    scale = math.sqrt(sum(v * v for v in left.values()) * sum(v * v for v in right.values()))
+    return dot / scale if scale else 0.0
+
+
+TOKEN_CACHE = {c["id"]: tokens(c["text"]) for c in CHUNKS}
+CHAR_CACHE = {c["id"]: ngrams(c["text"]) for c in CHUNKS}
+DF = Counter(term for c in CHUNKS for term in TOKEN_CACHE[c["id"]])
+BY_ID = {c["id"]: c for c in CHUNKS}
+
+
+def hybrid_rank(query: str, engine: str, limit: int = 4) -> list[dict[str, Any]]:
+    query_tokens = tokens(query)
+    eligible = [c for c in CHUNKS if engine in c["engines"]]
+    ranked = []
+    for chunk in eligible:
+        counts = Counter(TOKEN_CACHE[chunk["id"]])
+        score, matched = 0.0, 0
+        for term in query_tokens:
+            tf = counts.get(term, 0)
+            if tf:
+                matched += 1
+                score += math.log(1 + (len(CHUNKS) - DF[term] + .5) / (DF[term] + .5)) * (tf * 2.2) / (tf + 1.2)
+        if query_tokens:
+            score *= .3 + .7 * matched / len(query_tokens)
+        if re.search(r"момент|затяж", query, re.I) and re.search(r"момент|затяж", chunk["text"], re.I):
+            score *= 1.6
+        if score:
+            ranked.append(chunk | {"score": score + .35 * cosine(ngrams(query), CHAR_CACHE[chunk["id"]]), "evidenceRole": "primary"})
+    return sorted(ranked, key=lambda c: c["score"], reverse=True)[:limit]
+
+
+def section_refs(text: str, required: bool = False) -> set[str]:
+    if required:
+        pattern = r"(?:в\s+соответствии\s+с|согласно|по)\s+(?:пункт(?:е|а|у|ы|ов|ом)?|раздел(?:е|а|у|ы|ов|ом)?)\s*(\d+(?:\.\d+)+)"
+        return set(re.findall(pattern, text, re.I))
+    refs = set(re.findall(r"(?:раздел(?:е|а|у|ы|ов|ом)?|пункт(?:е|а|у|ы|ов|ом)?|п\.|пп\.)\s*(\d+(?:\.\d+)+)", text, re.I))
+    refs |= set(re.findall(r"(?:^|\n)\s*(\d+(?:\.\d+)+)\.?\s+[А-ЯA-Z]", text))
+    return refs
+
+
+def graph_edges(chunks: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
+    edges: dict[tuple[str, str], str] = {}
+    priority = {"requires": 5, "section_ref": 4, "continuation": 2, "same_page": 1}
+    def add(source: str, target: str, relation: str):
+        if source == target: return
+        key = tuple(sorted((source, target)))
+        if priority.get(edges.get(key, ""), 0) >= priority[relation]: return
+        edges[key] = relation
+    documents: dict[str, list[dict[str, Any]]] = {}
+    for chunk in chunks: documents.setdefault(chunk["documentId"], []).append(chunk)
+    for document in documents.values():
+        ordered = sorted(document, key=lambda c: (c["pdfPage"], c["id"]))
+        for index, source in enumerate(ordered):
+            for other in ordered[index + 1:]:
+                if other["pdfPage"] != source["pdfPage"]: break
+                add(source["id"], other["id"], "same_page")
+            if index + 1 < len(ordered): add(source["id"], ordered[index + 1]["id"], "continuation")
+            required = section_refs(source["text"], True)
+            for ref in section_refs(source["text"]):
+                target = next((c for c in document if c["id"] != source["id"] and re.search(rf"(?:^|\n)\s*{re.escape(ref)}\.?\s", c["text"])), None)
+                if target: add(source["id"], target["id"], "requires" if ref in required else "section_ref")
+    return [(a, b, relation) for (a, b), relation in edges.items()]
+
+
+def graph_expand(primary: list[dict[str, Any]], engine: str) -> list[dict[str, Any]]:
+    eligible = [c for c in CHUNKS if engine in c["engines"]]
+    edges = graph_edges(eligible)
+    adjacency: dict[str, list[tuple[str, str]]] = {}
+    for source, target, relation in edges:
+        adjacency.setdefault(source, []).append((target, relation))
+        adjacency.setdefault(target, []).append((source, relation))
+    result = list(primary)
+    seen = {c["id"] for c in result}
+    for source in list(primary):
+        for target_id, relation in adjacency.get(source["id"], []):
+            if target_id in seen or len(result) >= len(primary) + 6: continue
+            target = BY_ID[target_id]
+            result.append(target | {"score": source["score"] * (.9 if relation == "requires" else .7),
+                                    "evidenceRole": "related", "via": source["id"], "relation": relation, "depth": 1})
+            seen.add(target_id)
+    present = {c["id"] for c in result}
+    for item in result:
+        required_ids = [b if a == item["id"] else a for a, b, rel in edges if rel == "requires" and item["id"] in (a, b)]
+        item["requiredIds"] = required_ids
+        item["missingRequirements"] = sorted(ref for ref in section_refs(item["text"], True) if not any(
+            target in present and re.search(rf"(?:^|\n)\s*{re.escape(ref)}\.?\s", BY_ID[target]["text"]) for target in required_ids))
+    return result
+
+
+def facets(text: str) -> set[str]:
+    found = set()
+    if re.search(r"\d+(?:[,.]\d+)?\s*(?:кПа|МПа|Н[·\s]*м|кгс|мм|см|об\s*/\s*мин|оборот|°|град|%)", text, re.I): found.add("value")
+    if re.search(r"провер|подключ|отверн|замен|отрегулир|затян|измер|установ|сним|очист|выполн|подготов", text, re.I): found.add("procedure")
+    if re.search(r"\bесли\b|\bпри\b|перед|после|только|не ранее|не позднее|должен|услови", text, re.I): found.add("condition")
+    if re.search(r"запрещ|опасн|осторож|немедленно|останов|не допуск|внимание|предупрежд", text, re.I): found.add("warning")
+    return found
+
+
+def topic_key(text: str) -> str | None:
+    value = text.lower().replace("ё", "е")
+    if re.search(r"давлен[а-я]*\s+масл|масл[а-я]*\s+давлен", value): return "oil_pressure"
+    if re.search(r"крышк[а-я]*[\s\S]{0,60}коренн[а-я]*[\s\S]{0,30}подшип|болт[а-я]*[\s\S]{0,30}коренн[а-я]*[\s\S]{0,30}подшип", value): return "main_bearing_caps"
+    if "клапан" in value and re.search(r"зазор|регулиров|останов|холодн", value): return "valve_adjustment"
+    return None
+
+
+def conflicts(sources: list[dict[str, Any]], focus: str) -> list[dict[str, Any]]:
+    focus_topics = {key for text in [focus] if (key := topic_key(text))}
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for source in sources:
+        topic = topic_key(source["text"])
+        if topic and (not focus_topics or topic in focus_topics): groups.setdefault(topic, []).append(source)
+    found = []
+    for topic, group in groups.items():
+        variants = sorted({match for source in group for match in re.findall(r"\d+(?:[,.]\d+)?\s*(?:кПа|МПа|Н[·\s]*м|кгс[·\s]*м|мм|см|об\s*/\s*мин|%)", source["text"], re.I)})
+        if len(variants) > 1 and len({c["id"] for c in group}) > 1:
+            found.append({"topic": topic, "ids": [c["id"] for c in group], "variants": variants})
+    return found
+
+
+def evidence_gate(question: str, sources: list[dict[str, Any]]) -> dict[str, Any]:
+    if not sources:
+        return {"status": "insufficient", "reason": "Подходящие фрагменты не найдены", "conflicts": [], "missingFacets": []}
+    words = re.findall(r"[a-zа-я0-9]+", question.lower().replace("ё", "е"))
+    subjects = {stem(w) for w in words if len(w) > 3 and w not in STOP and stem(w) not in GENERIC}
+    evidence = tokens(sources[0]["text"], synonyms=False)
+    if subjects and len(subjects & evidence) / len(subjects) < .75:
+        return {"status": "insufficient", "reason": "Найденный фрагмент относится к другому предмету вопроса", "conflicts": [], "missingFacets": []}
+    required = set()
+    if re.search(r"давлен|момент|зазор|норм|сколько|какой", question, re.I): required.add("value")
+    if re.search(r"как |порядок|провер|замен|ремонт", question, re.I): required.add("procedure")
+    available = set().union(*(facets(c["text"]) for c in sources))
+    missing = sorted(required - available)
+    unresolved = sorted(set(ref for c in sources for ref in c.get("missingRequirements", [])))
+    present = {c["id"] for c in sources if c.get("id")}
+    unresolved += [ref for c in sources for ref in c.get("requiredIds", []) if ref not in present]
+    divergent = conflicts(sources, question)
+    if unresolved or missing:
+        return {"status": "insufficient", "reason": f"Не найдены обязательные данные: {', '.join(unresolved + missing)}", "conflicts": divergent, "missingFacets": missing}
+    if divergent:
+        return {"status": "conflict", "reason": f"Источники расходятся: {', '.join(c['topic'] for c in divergent)}", "conflicts": divergent, "missingFacets": []}
+    return {"status": "sufficient", "reason": "Обязательные связи и аспекты найдены", "conflicts": [], "missingFacets": []}
+
+
+def clarification(question: str) -> str:
+    if re.search(r"давлен|момент|зазор|норм", question, re.I):
+        return "Уточните узел, режим работы и модификацию двигателя, для которых нужен норматив."
+    return "Уточните узел и фактические признаки на машине: что именно нужно проверить?"
+
+
+@tool
+def diagnose_tool(vehicle_id: str, session_id: str) -> dict[str, Any]:
+    """Get the selected engine diagnostic result from the external ML service."""
+    response = requests.post(f"{ML_URL}/diagnose", json={"vehicle_id": vehicle_id, "session_id": session_id}, timeout=20)
+    response.raise_for_status()
+    result = response.json()
+    if result.get("session_id") != session_id:
+        raise ValueError("ML response belongs to another session")
+    return result
+
+
+@tool
+def manual_search_tool(question: str, engine_model: str, clarification_text: str = "") -> dict[str, Any]:
+    """Search applicable repair manuals with hybrid retrieval, graph expansion and an evidence gate."""
+    combined = f"{question} {clarification_text}".strip()
+    retrieval_query = clarification_text or combined
+    sources = graph_expand(hybrid_rank(retrieval_query, engine_model), engine_model)
+    verdict = evidence_gate(clarification_text or combined, sources)
+    return {"question": question, "clarification": clarification_text, "sources": sources, "gate": verdict,
+            "needs_clarification": verdict["status"] == "insufficient" and not clarification_text,
+            "follow_up": clarification(question) if verdict["status"] == "insufficient" and not clarification_text else None,
+            "answer": sources[0]["text"] if verdict["status"] == "sufficient" else verdict["reason"],
+            "crag_retried": bool(clarification_text)}
+
+
+@tool
+def create_ticket_tool(payload: dict[str, Any]) -> dict[str, Any]:
+    """Create a user-confirmed defect inspection ticket in TOIR."""
+    if not payload.get("confirmed"):
+        raise ValueError("User confirmation is required")
+    body = {key: value for key, value in payload.items() if key != "confirmed"}
+    response = requests.post(f"{TOIR_URL}/tickets", json=body, timeout=20)
+    response.raise_for_status()
+    return response.json()
+
+
+TOOLS = [diagnose_tool, manual_search_tool, create_ticket_tool]
+
+
+def build_model_agent():
+    """Build an optional LangChain tool-calling agent; deterministic tools remain the safe fallback."""
+    if not os.getenv("OPENROUTER_API_KEY"):
+        return None
+    from langchain.agents import create_agent
+    from langchain_openai import ChatOpenAI
+    model = ChatOpenAI(model=os.getenv("AGENT_MODEL", "google/gemini-3.1-flash-lite"),
+                       base_url="https://openrouter.ai/api/v1", api_key=os.environ["OPENROUTER_API_KEY"])
+    return create_agent(model, TOOLS, system_prompt=(
+        "Ты цифровой механик. Используй только инструменты. Не выдумывай нормативы. "
+        "При insufficient сначала задай уточняющий вопрос; после ответа повтори manual_search_tool с clarification_text. "
+        "Заявку отправляй только после явного подтверждения пользователя."
+    ))
+
+
+def recommendation(result: dict[str, Any], sources: list[dict[str, Any]]) -> dict[str, Any]:
+    def pick(pattern: str) -> list[dict[str, str]]:
+        return [{"text": c["text"], "manual": c["manual"], "pdf_page": c["pdfPage"]}
+                for c in sources if re.search(pattern, c["text"], re.I)][:3]
+    checks = pick(r"провер|подключ|измер|осмотр|отверн|отрегулир")
+    repairs = pick(r"замен|ремонт|затян|установ|очист")
+    warnings = pick(r"запрещ|опасн|останов|не допуск")
+    return {
+        "observed": result.get("description") or "Признаки в ответе ML не описаны",
+        "possible_causes": [f"Предполагаемый узел: {result['anomaly_title']}; причина требует подтверждения на машине."],
+        "risks": warnings or [{"text": "Риск в найденных фрагментах не определён; эксплуатационное решение требует проверки.", "manual": "", "pdf_page": None}],
+        "checks": checks,
+        "repairs": repairs,
+        "sources": [{"manual": c["manual"], "pdf_page": c["pdfPage"]} for c in sources],
+    }

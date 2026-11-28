@@ -306,7 +306,7 @@ def reuse_run(path, experiment, groups, fixture_hash, online):
             expected = experiment.search_configs.get(variant)
             if expected is not None and json.dumps(expected, sort_keys=True) == json.dumps(row["config"], sort_keys=True):
                 experiment.ranks[case_id, variant] = row["ranked"], row["calls"]
-    if experiment.router:
+    if experiment.router and (path / "summary.json").exists():
         stats = json.loads((path / "summary.json").read_text())
         experiment.router.calls.extend(stats["api_calls"])
         experiment.prior_index_usd = stats.get("embedding_index_usd", 0)

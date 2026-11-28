@@ -29,3 +29,5 @@ dist-ssr
 !.env.example
 src/data/
 server/mock/data/
+test-results/
+playwright-report/

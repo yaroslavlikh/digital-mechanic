@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Activity, AlertTriangle, ArrowRight, BookOpen, Check, CheckCircle2, ChevronRight, CircleGauge, ClipboardCheck, FileText, Gauge, History, Menu, MessageSquareText, Send, ShieldCheck, Truck, Wrench, X, XCircle } from 'lucide-react'
 import { FeedbackForm, SessionJournal } from './components/SessionJournal'
-import { latestSession, mlTool, ragTool, toirTool, urgencyFor, vehicles, type Session, type Vehicle } from './lib/engine'
+import { diagnosticPolicy, latestSession, mlTool, queryMatchesEvidence, ragTool, toirTool, unsupportedQueryTerms, urgencyFor, vehicles, type Session, type Vehicle } from './lib/engine'
+import { validateEvidenceSet } from './lib/graph'
 import { addEntry, journalStorageKey, latestFeedback, loadJournal, outcomes, reasons, sessionKey, type FeedbackInput, type JournalEntry, type TicketPayload } from './lib/journal'
 import './App.css'
 
@@ -125,7 +126,9 @@ export default function App() {
     )),
     ...legacyTickets,
   ].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  const canDraft = diagnosis?.status === 'anomaly' && diagnosis.signal_quality !== 'bad' && !!diagnosis.anomaly_type && !!currentResult?.sources.length
+  const requiredFacets = diagnosis?.anomaly_type === 'F02' ? ['value', 'procedure'] as const : ['procedure'] as const
+  const evidenceGate = currentResult ? validateEvidenceSet(currentResult.sources, [...requiredFacets], diagnosis?.anomaly_title || '') : undefined
+  const canDraft = diagnosis?.status === 'anomaly' && diagnosis.signal_quality !== 'bad' && diagnosticPolicy(diagnosis, vehicle) === 'okay' && !!diagnosis.anomaly_type && !!currentResult?.sources.length && evidenceGate?.status === 'sufficient'
 
   function notify(text: string) {
     setNotice(text)
@@ -166,14 +169,19 @@ export default function App() {
       const result = await mlTool.diagnose(vehicle.vehicle_id, sessionId)
       if (result.session_id !== sessionId) throw new Error('Ответ относится к другой сессии')
       let message: string
+      const policy = diagnosticPolicy(result, vehicle)
       if (result.status === 'check_failed' || result.signal_quality === 'bad') {
         message = 'Запись непригодна для анализа. Заключение о состоянии двигателя не формируется. Повторите запись.'
       } else if (result.status === 'normal') {
         message = 'Значимых отклонений в этой проверке не обнаружено. Продолжайте плановый контроль.'
+      } else if (policy === 'incompatible') {
+        message = `Ошибка модели: тип ${result.anomaly_type} «${result.anomaly_title}» несовместим с ${vehicle.engine_model} (${vehicle.fuel}). Диагноз по этому типу не ставится. Повторите проверку или проведите дефектовку; заявка до уточнения данных не оформляется.`
+      } else if (policy === 'low_confidence') {
+        message = `Низкая уверенность результата: confidence ${result.confidence?.toFixed(2)} ниже порога 0,50. Повторите проверку; заявка по этой записи не создаётся.`
       } else {
         message = `Предполагаемое отклонение: ${result.anomaly_title}. ${result.description} Для подтверждения нужна проверка на машине.`
       }
-      const found = result.status === 'anomaly' && result.signal_quality !== 'bad'
+      const found = result.status === 'anomaly' && result.signal_quality !== 'bad' && policy === 'okay'
         ? ragTool.search(`${result.anomaly_title} ${result.description} проверка ремонт риск эксплуатация`, vehicle.engine_model)
         : []
       record({ kind: 'diagnosis', result, message, sources: found })
@@ -191,9 +199,13 @@ export default function App() {
     const question = input.trim()
     if (!question || requestInProgress.current) return
     setInput('')
-    const found = ragTool.search(`${question} ${diagnosis?.anomaly_title || ''}`, vehicle.engine_model)
-    const isMatch = found.length > 0 && found[0].score >= 2.2
-    const answer = isMatch
+    const unsupported = unsupportedQueryTerms(question)
+    const found = unsupported.length ? [] : ragTool.search(`${question} ${diagnosis?.anomaly_title || ''}`, vehicle.engine_model)
+    const isMatch = !unsupported.length && found.length > 0 && found[0].score >= 2.2 && queryMatchesEvidence(question, found[0].text)
+    const answerGate = isMatch ? validateEvidenceSet(found, [], `${question} ${diagnosis?.anomaly_title || ''}`) : undefined
+    const answer = answerGate?.status === 'conflict'
+      ? `Найдены противоречивые указания: ${answerGate.reason} Показаны все связанные страницы; однозначный норматив не выбираю. Уточните применимость у ответственного специалиста или производителя.`
+      : isMatch
       ? found[0].text
       : `В руководствах для ${vehicle.engine_model} недостаточно данных для точного ответа. Сверьте фактические признаки на машине.`
     record({ kind: 'question', question, answer, sources: isMatch ? found : [] })
@@ -297,6 +309,8 @@ export default function App() {
    )}
    <div className="messages">{messages.map(m=><div className={`message ${m.role} ${m.kind||''}`} key={m.id}>{m.role==='agent'&&<div className="agent-icon"><Wrench size={16}/></div>}<div><p>{m.text}</p>{m.kind==='anomaly'&&m.result&&<div className="metrics"><span>anomaly_score <strong>{m.result.anomaly_score?.toFixed(2)}</strong></span><span>confidence <strong>{m.result.confidence?.toFixed(2)}</strong></span><span>запись <strong>{m.result.signal_quality}</strong></span></div>}</div></div>)}</div>
    {canDraft&&<div className="action-zone"><div><ShieldCheck size={20}/><p><strong>Нужна дефектовка?</strong><span>Проверьте черновик перед отправкой. Без подтверждения запрос не уйдёт.</span></p></div><button disabled={busy} onClick={openDraft}>Подготовить заявку<ArrowRight size={17}/></button></div>}
+   {diagnosis?.status === 'anomaly' && evidenceGate?.status === 'insufficient' && <p className="recording-warning" role="alert">Заявка не отправляется: {evidenceGate.reason}</p>}
+   {diagnosis?.status === 'anomaly' && evidenceGate?.status === 'conflict' && <p className="recording-warning" role="alert">Заявка не отправляется из-за противоречия: {evidenceGate.reason} Показаны оба варианта для уточнения специалистом.</p>}
    <form className="ask-form" onSubmit={ask}><textarea value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();ask(e)}}} placeholder="Спросите: какой момент затяжки крышек коренных подшипников?" rows={2}/><div><span>Ответы только по {vehicle.engine_model}</span><button disabled={busy||!input.trim()} aria-label="Отправить"><Send size={18}/></button></div></form><div className="quick-questions"><button onClick={()=>setInput('Почему это опасно?')}>Почему это опасно?</button><button onClick={()=>setInput('Какой момент затяжки крышек коренных подшипников?')}>Момент затяжки</button><button onClick={()=>setInput('Можно ли своим ходом перегнать машину на базу?')}>Можно перегнать?</button></div>
    <SessionJournal key={key} events={events} initiallyOpen={openJournal}/>
    {currentResult && diagnosis?.status !== 'check_failed' && diagnosis?.signal_quality !== 'bad' && (
